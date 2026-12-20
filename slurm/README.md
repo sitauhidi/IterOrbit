@@ -18,10 +18,13 @@ Edit the settings block at the top of each script. `WORKSPACE` is the folder tha
 ```
 <workspace>/
   IterOrbit/                this repository
-  dataset-imsm/             8 labelled data graphs, patterns, selected_profiling_patterns.csv (800)
-  dataset-mccreesh-graph/   unlabelled pairs, selected_profiling_pairs.csv (480)
+  dataset-imsm/             8 labelled data graphs and their patterns
+  dataset-mccreesh-graph/   unlabelled patterns and targets
   results/paper/            output
 ```
+
+The instances are the rows of `selected_profiling_patterns.csv` (800 labelled patterns) and
+`selected_profiling_pairs.csv` (480 unlabelled pairs) in this folder; their paths are relative to the workspace.
 
 ## Running
 

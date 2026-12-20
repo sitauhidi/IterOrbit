@@ -38,7 +38,7 @@ T=${SLURM_ARRAY_TASK_ID:?run this with sbatch}
 # ---- the instance: row T of the benchmark's selection --------------------------------------------------
 case ${BENCH} in
     imsm)
-        ROW=$(sed -n "$((T + 2))p" "${WORKSPACE}/dataset-imsm/selected_profiling_patterns.csv")
+        ROW=$(sed -n "$((T + 2))p" "${WORKSPACE}/IterOrbit/slurm/selected_profiling_patterns.csv")
         [ -n "${ROW}" ] || exit 0
         IFS=, read -r DATASET PATTERN _ <<< "${ROW}"
         PATTERN=${PATTERN%.graph}
@@ -47,7 +47,7 @@ case ${BENCH} in
         IO_CONFIG=${IO_IMSM} ;;
     mccreesh)
         MCC=${WORKSPACE}/dataset-mccreesh-graph
-        ROW=$(sed -n "$((T + 2))p" "${MCC}/selected_profiling_pairs.csv")
+        ROW=$(sed -n "$((T + 2))p" "${WORKSPACE}/IterOrbit/slurm/selected_profiling_pairs.csv")
         [ -n "${ROW}" ] || exit 0
         IFS=, read -r DATASET PATTERN _ _ _ _ PAT_PATH DATA_PATH <<< "${ROW}"
         PAT=${MCC}/${PAT_PATH#*dataset-mccreesh-graph/}
