@@ -54,6 +54,9 @@ void print_usage() {
               << "                           fewest candidates), orbit (by orbit strength) -- see\n"
               << "                           OrderEngine.h\n"
               << "  --search-stats           Print per-depth search-tree node and local-candidate counts\n"
+              << "  --search-full-graph      Build the candidate-space index and search on the data graph\n"
+              << "                           instead of the contracted candidate subgraph; same candidate\n"
+              << "                           sets (ablation)\n"
               << "  --no-edge-orbit-filter   Keep candidate-space index entries whose data edge lies in\n"
               << "                           fewer triangles than the pattern edge (ablation)\n"
               << "  --no-symmetry            With --count-only: count every embedding instead of one per\n"
@@ -99,6 +102,7 @@ int main(int argc, char* argv[]) {
     bool count_only = false;
     long long max_embeddings = 0;
     bool search_stats = false;
+    bool search_full_graph = false;
     bool edge_orbit_filter = true;
     bool symmetry_breaking = true;
     bool edge_thinning = false;
@@ -186,6 +190,8 @@ int main(int argc, char* argv[]) {
             label_index = false;
         } else if (args[i] == "--search-stats") {
             search_stats = true;
+        } else if (args[i] == "--search-full-graph") {
+            search_full_graph = true;
         } else if (args[i] == "--order" && i + 1 < args.size()) {
             order_arg = args[++i];
         } else if (args[i] == "--order-mode" && i + 1 < args.size()) {
@@ -328,11 +334,18 @@ int main(int argc, char* argv[]) {
         print_ms("Total symmetry time: ", sym_elapsed.count());
     }
 
+    // The candidate subgraph contains every candidate and every data edge between two of them, so
+    // both graphs give the same index entries before the edge-orbit filter.
+    const AppGraph& search_graph = search_full_graph ? data_graph : filter_engine.getCandidateSubgraph();
+    std::cout << "Search graph: " << (search_full_graph ? "data graph" : "candidate subgraph") << " ("
+              << search_graph.original_node_ids.size() << " vertices)" << std::endl;
     auto search_start = std::chrono::high_resolution_clock::now();
-    SearchEngine search_engine(filter_engine.getCandidateSubgraph(), pattern_graph,
+    SearchEngine search_engine(search_graph, pattern_graph,
                                filter_engine.getCandidateSets(), order,
                                order_engine.getPivot(), induced_search, cbj_search, count_only,
                                edge_orbit_filter, use_symmetry ? &symmetry : nullptr);
+    std::chrono::duration<double, std::milli> index_elapsed = std::chrono::high_resolution_clock::now() - search_start;
+    print_ms("Total index time: ", index_elapsed.count());
     std::cout << "Index entries: " << search_engine.getIndexEntriesAfter() << " of "
               << search_engine.getIndexEntriesBefore() << " after the edge-orbit filter" << std::endl;
     if (max_embeddings > 0) search_engine.setMatchLimit(max_embeddings, verbose);

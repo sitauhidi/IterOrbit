@@ -1194,6 +1194,41 @@ def index_amortised():
 index_amortised();
 
 # %% [markdown]
+# ### Table `tab:count`
+# Done, fastest (among the six and GraphQL) and IterOrbit's speed-up over each system, with its search accelerations
+# ("default") and without them ("no acc."); every index build charged in full to its run.
+
+# %%
+def count_table():
+    systems = SIX + [GRAPHQL]
+    out = {}
+    for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
+        d, _ = e2e_times(bench, datasets)
+        gq = graphql_phases(bench, "count")
+        if gq is not None:
+            d = pd.concat([d, with_index(gq[gq.dataset.isin(datasets)], bench)], ignore_index=True)
+        d = d.assign(index=d["index_full"].fillna(d["index"]))   # charged in full (IterOrbit without acc.: none)
+        d["t"] = phase_time(d)
+        t = d.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t", aggfunc="first")
+        t = t.reindex(columns=[s for s in systems + [NO_ACC] if s in t.columns])
+        ranked = [s for s in systems if s in t.columns]
+        fast = t[ranked].eq(t[ranked].min(axis=1), axis=0).sum()
+        out[bench] = t
+        print(f"\n==== {BENCH[bench]} ({len(instance_keys(bench))} instances)")
+        print(f"  {'IterOrbit':20s} done {int(t['IterOrbit'].notna().sum()):3d}  fastest {int(fast['IterOrbit']):3d}")
+        print(f"  {NO_ACC:20s} done {int(t[NO_ACC].notna().sum()):3d}")
+        for s in ranked[1:]:
+            sp = []
+            for ref in ("IterOrbit", NO_ACC):
+                k = t[s].notna() & t[ref].notna()
+                sp.append(f"{gmean(t[s][k] / t[ref][k]):6.2f}x")
+            print(f"  {s:20s} done {int(t[s].notna().sum()):3d}  fastest {int(fast[s]):3d}  speed-up default {sp[0]}  no acc. {sp[1]}")
+    return out
+
+
+count_table();
+
+# %% [markdown]
 # ### Figure `cactus.pdf`
 # Instances completed within each time, per benchmark; the Glasgow solver on the unlabelled benchmark.
 
@@ -2086,6 +2121,149 @@ def enum_shared_index():
 
 
 enum_shared_index();
+
+# %% [markdown]
+# ### Where the enumeration time goes (Section `subsec:enum-e2e`)
+# The eight systems' shifted geometric-mean time (indexes charged per query, as in `e2e_phases_enum.pdf`) over the
+# instances some system solved, an unsolved instance counted at the limit; IterOrbit's filtering share; each run split
+# into preprocessing (index build, filter and order) and search, IterOrbit against RM, DP-iso, GuP and OrbitSI on the
+# instances both completed; and, on the labelled benchmark, IterOrbit's search speed-up by how many more candidates
+# the baseline keeps. Candidates: the baselines' from their counting runs (the same filter; every run that finished
+# filtering, timed out or not), IterOrbit's from the filtering sweep in its end-to-end configuration (g=4, I_max=3).
+
+# %%
+def enum_breakdown():
+    systems = SEVEN + [GRAPHQL]
+    e = csv("enum_e2e.csv")
+    floor = lambda v: v.clip(lower=TIME_FLOOR_MS)
+    out = {}
+    for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
+        x = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)]
+        gq = graphql_phases(bench, "enum")
+        if gq is not None:
+            x = pd.concat([x, gq[gq.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED")], ignore_index=True)
+        frames = {}
+        for charge in ("per query", "amortised"):
+            y = with_index(x, bench, charge=charge)
+            y["t"] = phase_time(y)
+            y["pre"] = y["index"] + y["filter"] + y["order"]
+            frames[charge] = y
+        y = frames["per query"]
+        keys = pd.MultiIndex.from_tuples(instance_keys(bench), names=["dataset", "pattern_name"])
+        t = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t", aggfunc="first")
+        t = t.reindex(index=keys, columns=[s for s in systems if s in t.columns])
+        t = t[t.notna().any(axis=1)]
+        print(f"\n==== {BENCH[bench]}")
+        print(f"  shifted geometric mean (s; shift {SGM_SHIFT_MS / 1e3:.0f} s, unsolved at {TIME_LIMIT_MS / 1e3:.0f} s) over the "
+              f"{len(t)} instances some system solved: " + "  ".join(f"{SHORT.get(s, s)} {sgm(t[s]) / 1e3:.3f}" for s in t.columns))
+        io = y[y.tool == "IterOrbit"]
+        share = io["filter"] / io.t
+        print(f"  IterOrbit's filtering share of its time: mean {100 * share.mean():.1f}%, median {100 * share.median():.1f}%, "
+              f"of its summed time {100 * io['filter'].sum() / io.t.sum():.2f}%")
+        print("  IterOrbit against each, on the instances both completed (preprocessing = index + filter + order):")
+        for charge, y in frames.items():
+            pre = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="pre", aggfunc="first")
+            srch = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="enumerate", aggfunc="first")
+            for s in ("RM", "DP-iso", "GuP", "OrbitSI"):
+                k = pre[s].notna() & pre["IterOrbit"].notna()
+                print(f"    {charge:9s} {SHORT.get(s, s):4s} n={int(k.sum()):3d}  IterOrbit's preprocessing / theirs "
+                      f"{gmean(floor(pre['IterOrbit'][k]) / floor(pre[s][k])):5.2f}x, their search / IterOrbit's "
+                      f"{gmean(floor(srch[s][k]) / floor(srch['IterOrbit'][k])):5.2f}x")
+        out[bench] = t
+        if bench != "imsm":
+            continue
+        r = csv("labelled_filter_fixpoint_rounds.csv")
+        r = r[(r.graphlet_size == 4) & (r["round"] <= 3)].sort_values("round")
+        io_cand = r.groupby(["dataset", "pattern_name"]).avg_candidates.last()
+        s = csv("labelled_sota_runs.csv").dropna(subset=["num_candidates_avg"])
+        srch = frames["per query"].pivot_table(index=["dataset", "pattern_name"], columns="tool", values="enumerate", aggfunc="first")
+        print("  IterOrbit's search speed-up by quarter of the baseline's candidates / IterOrbit's (instances both completed):")
+        for tool, name in (("rapidmatch", "RM"), ("dpiso", "DP-iso")):
+            b = s[s.tool == tool].set_index(["dataset", "pattern_name"]).num_candidates_avg
+            assert b.index.is_unique
+            j = pd.DataFrame({"ratio": b / io_cand, "sp": floor(srch[name]) / floor(srch["IterOrbit"])}).dropna()
+            q = pd.qcut(j.ratio, 4)
+            print(f"    {SHORT.get(name, name):4s} n={len(j)}  " + "  ".join(
+                f"({iv.left:.3f}, {iv.right:.3f}]: {gmean(g.sp):.2f}x" for iv, g in j.groupby(q, observed=True)))
+    return out
+
+
+enum_breakdown();
+
+# %% [markdown]
+# ### Searching the input data graph instead of the contracted one (Table `tab:search-graph`)
+# Both arms of `--search-full-graph`: the same candidates, order and index entries, the search (candidate-space index
+# build + edge-orbit filter, then enumeration to 10^5) on $G_d$ or on $G_s$. Geometric means of $G_d$'s over $G_s$'s
+# (times floored at 0.01 ms) over the instances both arms completed and searched (the filter refutes the rest).
+
+# %%
+def search_graph():
+    d = csv("search_graph.csv")
+    w = d.pivot_table(index=["bench", "dataset", "pattern"], columns="arm",
+                      values=["search_vertices", "index_ms", "enum_ms", "search_ms", "matches"], aggfunc="first")
+    st = d.pivot_table(index=["bench", "dataset", "pattern"], columns="arm", values="status", aggfunc="first")
+    st = st[st.notna().all(axis=1)]
+    w = w.reindex(st.index)
+    done = (st == "COMPLETED").all(axis=1)
+    mism = int((w.loc[done, ("matches", "subgraph")] != w.loc[done, ("matches", "fullgraph")]).sum())
+    y = w[done & w["search_ms"].notna().all(axis=1)]
+    ratio = lambda c: y[(c, "fullgraph")].clip(lower=0.01) / y[(c, "subgraph")].clip(lower=0.01)
+    cols = {"Cont.": y[("search_vertices", "fullgraph")] / y[("search_vertices", "subgraph")],
+            "Index": ratio("index_ms"), "Enum.": ratio("enum_ms"), "Search": ratio("search_ms")}
+    print(f"both arms finished {len(st)}, both completed {int(done.sum())}, match-count mismatches {mism}")
+    out = {}
+    for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
+        rows = {}
+        for ds in datasets:
+            sel = (y.index.get_level_values(0) == bench) & (y.index.get_level_values(1) == ds)
+            if sel.any():
+                rows[LABEL[ds]] = {"n": int(sel.sum()), **{c: gmean(v[sel]) for c, v in cols.items()}}
+        sel = y.index.get_level_values(0) == bench
+        rows[BENCH[bench]] = {"n": int(sel.sum()), **{c: gmean(v[sel]) for c, v in cols.items()}}
+        out[bench] = pd.DataFrame(rows).T
+        print(f"\n{BENCH[bench]} (datasets without a searched instance left out):\n" + out[bench].round(3).to_string())
+    return out
+
+
+search_graph();
+
+# %% [markdown]
+# ### Peak memory when enumerating (Table `tab:memory`)
+# GNU time's peak resident set (graph loading included) of the eight systems on the sample of
+# `select_enum_mem_instances_all8.py`: per labelled graph and unlabelled family, among the instances all eight complete,
+# the largest pattern, the slowest and the median one (GuP only takes the unlabelled patterns of at most 256 vertices).
+# Geo.: geometric mean; xIO: geometric mean of the system's peak / IterOrbit's on the same instance; Max: largest peak.
+
+# %%
+def memory_table():
+    m = csv("enum_mem_all8.csv")
+    m = m[m.status == "COMPLETED"]
+    order = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG", GRAPHQL, "GuP"]
+    out = {}
+    for bench in ("imsm", "mccreesh"):
+        p = m[m.bench == bench].pivot_table(index=["dataset", "pattern_name"], columns="tool", values="peak_mb", aggfunc="first")
+        p = p.reindex(columns=order)
+        rows = {}
+        for s in order:
+            k = p[s].notna() & p["IterOrbit"].notna()
+            rows[SHORT.get(s, s)] = {"n": int(p[s].notna().sum()), "Geo.": gmean(p[s].dropna()),
+                                     "xIO": gmean(p[s][k] / p["IterOrbit"][k]), "Max": p[s].max()}
+        out[bench] = pd.DataFrame(rows).T
+        print(f"\n{BENCH[bench]} ({len(p)} instances; MB):\n" + out[bench].round(2).to_string())
+        if bench != "imsm":
+            continue
+        per = m[m.bench == bench].groupby(["dataset", "tool"]).peak_mb
+        g = per.apply(gmean).unstack().reindex(columns=order)
+        spread = (per.max() / per.min()).unstack().reindex(columns=order)
+        print("per labelled graph, geometric mean (MB); smallest: "
+              + ", ".join(f"{LABEL[ds]} {SHORT.get(s, s)}" for ds, s in g.idxmin(axis=1).items()))
+        print(g.rename(columns=SHORT).round(1).to_string())
+        print("largest / smallest peak among a graph's sampled instances:")
+        print(spread.rename(columns=SHORT).round(2).to_string())
+    return out
+
+
+memory_table();
 
 # %% [markdown]
 # ### By pattern size and density (Table `tab:size-density`, from the enumeration runs)

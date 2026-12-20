@@ -95,6 +95,7 @@ Ordering and search:
 | `--no-edge-orbit-filter` | Do not prune the candidate-space index by per-edge triangle counts. |
 | `--no-symmetry` | With `--count-only`: count every embedding one by one instead of one per class of pattern automorphisms. |
 | `--search-stats` | Print the matching order and per-depth search-tree statistics. |
+| `--search-full-graph` | Build the candidate-space index and search on the data graph instead of the contracted candidate subgraph, with the same candidate sets (ablation). |
 | `--verbose` | Print every embedding and per-stage filtering statistics. |
 
 The defaults are the configuration the paper describes: the data graph induced twice per round, orbits
