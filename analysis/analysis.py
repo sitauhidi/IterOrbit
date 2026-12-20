@@ -296,6 +296,8 @@ def save(fig, name, paper=True):
     at (the tight-cropped PDF is scaled to the paper's \\includegraphics width) and, if that is off, only records
     the correction."""
     global LAST_FIT
+    for t in fig.findobj(matplotlib.text.Text):   # the benchmark names are underlined wherever they appear
+        t.set_text(re.sub(r"(?<!\\underline\{)\b(Labelled|Unlabelled)\b", r"\\underline{\1}", t.get_text()))
     boxes = [t.get_bbox_patch() for t in fig.findobj(matplotlib.text.Text) if t.get_bbox_patch() is not None]
     extra = fig.get_default_bbox_extra_artists() + fig.texts + fig.legends + boxes if boxes else None
     fig.canvas.draw()
@@ -858,7 +860,7 @@ def fig_filter_tradeoff():
 
     fig = plt.figure(figsize=(6.6, 8.8))
     BLOCK_GAP = 0.04
-    gs = fig.add_gridspec(4, 2, hspace=0.78, wspace=0.26, top=0.85, bottom=0.075 + BLOCK_GAP, left=0.12, right=0.975)
+    gs = fig.add_gridspec(4, 2, hspace=0.78, wspace=0.26, top=0.835, bottom=0.075 + BLOCK_GAP, left=0.12, right=0.975)
     axes = [fig.add_subplot(gs[r, c]) for r in range(4) for c in range(2)]
     for ax in axes[4:]:
         p = ax.get_position()
@@ -878,10 +880,10 @@ def fig_filter_tradeoff():
                          markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL[m]) for m in MODES2]
     size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle=SIZE_LINESTYLE[s], color="black", markersize=9,
                          markerfacecolor="none", markeredgecolor="black", markeredgewidth=EDGE, label=rf"$g={s}$") for s in SIZES]
-    # one mode per row: in bold, the two side by side are wider than the panels
-    fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.955), loc="lower center", ncol=1, frameon=False,
-               handletextpad=0.2, borderaxespad=0, labelspacing=0.2)
-    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.955), loc="upper center", ncol=3, frameon=False,
+    # the two modes on one row, the graphlet sizes on the next, compact enough to stay within the figure in bold
+    fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.978), loc="center", ncol=2, frameon=False,
+               columnspacing=0.4, handletextpad=0.05, handlelength=0.8, borderaxespad=0)
+    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.944), loc="center", ncol=3, frameon=False,
                columnspacing=1.2, handletextpad=0.4, handlelength=2.0, borderaxespad=0)
     save(fig, "filter_tradeoff")
 
@@ -968,18 +970,18 @@ def fig_iteration_gain():
         style_axis(ax, title)
         handles = [plt.Line2D([0], [0], color=colors[ds], linewidth=3, label=labels[ds]) for ds in datasets]
         ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=fs(),
-                        handlelength=1.4, borderaxespad=0)
+                  handlelength=1.4, borderaxespad=0, labelspacing=0.3)
 
-    fig, axes = plt.subplots(2, 1, figsize=(6.6, 6.6))
+    fig, axes = plt.subplots(2, 1, figsize=(6.6, 8.6))   # tall enough for the labelled legend's eight rows
     print("Labelled, g=4")
     panel(axes[0], trajectories("labelled_filter_fixpoint_rounds.csv", 4, PLOT_IMSM), PLOT_IMSM,
-          r"Labelled ($g=4$; solid to $T_{\max}=3$)", E2E_ROUND)
+          "Labelled\n" r"($g=4$; solid to $T_{\max}=3$)", E2E_ROUND)
     mcc = mcc_filtering()
     cheap = mcc[(mcc["mode"] == "IterOrbit") & (mcc.graphlet_size == 5) & mcc.cheap_refuted]
     print("Unlabelled, g=5")
     panel(axes[1], trajectories("unlabelled_filter_fixpoint_rounds.csv", 5, MCC, frozenset(zip(cheap.dataset, cheap.pattern_name))), MCC,
-          r"Unlabelled ($g=5$, to the fixpoint)")
-    fig.subplots_adjust(top=0.95, bottom=0.1, left=0.12, right=0.76, hspace=0.38)
+          "Unlabelled\n" r"($g=5$, to the fixpoint)")
+    fig.subplots_adjust(top=0.92, bottom=0.08, left=0.12, right=0.76, hspace=0.42)
     shared_ylabel(fig, axes, "Fold reduction (vs. round 1)")
     fig.canvas.draw()
     y0 = fig.transFigure.inverted().transform(axes[1].get_tightbbox(fig.canvas.get_renderer()))[0][1]
@@ -1053,6 +1055,8 @@ def fig_refutation():
         ax.set_yticks([0, 50, 100])
         style_axis(ax, f"{LABEL[fam]} (n={n})")
         ax.title.set_fontsize(fs())
+        for label in ax.get_xticklabels():   # eight rotated names per panel: smaller, so they do not touch
+            label.set_fontsize(fs(7))
     for ax in axes[1:]:
         ax.tick_params(labelleft=False)
     axes[0].set_ylabel(r"Refuted (\%)", fontsize=fs())
@@ -1260,8 +1264,8 @@ def _cactus_finish(fig, axes, order, name):
     save(fig, name)
 
 
-CACTUS_TITLE = {"imsm": f"Labelled ({len(PLOT_IMSM)} graphs, 800 instances)",
-                "mccreesh": f"Unlabelled ({len(MCC)} families, 480 instances)"}
+CACTUS_TITLE = {"imsm": f"Labelled ({len(PLOT_IMSM)} datasets, 800 instances)",
+                "mccreesh": f"Unlabelled ({len(MCC)} datasets, 480 instances)"}
 
 
 @fitted
@@ -1936,7 +1940,7 @@ def fig_sota_filter_column():
                plt.Line2D([0], [0], color=COLOR[IO], linestyle="--", linewidth=IO_LW, label=SHORT[IO]) for t in ORDER]
     # two legends, one per row, so the shorter second row is centred too; both centred over the panels
     xc = (axes[0][0].get_position().x0 + axes[0][1].get_position().x1) / 2
-    for part, y in ((handles[:4], 0.958), (handles[4:], 0.925)):
+    for part, y in ((handles[:4], 0.958), (handles[4:], 0.917)):
         leg = fig.legend(handles=part, ncol=len(part), loc="lower center", bbox_to_anchor=(xc, y),
                          frameon=False, columnspacing=1.2, handletextpad=0.3, borderpad=0.1)
         for text in leg.get_texts():
