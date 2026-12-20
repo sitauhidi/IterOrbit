@@ -22,6 +22,7 @@
 # - **Reduction** is measured against round 1's LDF + NLF + arc-consistency candidates.
 
 # %%
+import functools
 import os
 import re
 import sys
@@ -33,7 +34,6 @@ import matplotlib
 INTERACTIVE = "ipykernel" in sys.modules
 if not INTERACTIVE:
     matplotlib.use("Agg")
-import matplotlib._mathtext
 import matplotlib.pyplot as plt
 import matplotlib.text
 import matplotlib.ticker as mticker
@@ -94,14 +94,14 @@ S = sns.color_palette("Set2")
 OKABE_ITO = {"orange": "#E69F00", "sky blue": "#56B4E9", "bluish green": "#009E73", "yellow": "#F0E442",
              "blue": "#0072B2", "vermillion": "#D55E00", "reddish purple": "#CC79A7", "black": "#000000"}
 TOOLS = ["IterOrbit", "RM", "DP-iso", "VEQ", "CaLiG"]
-TOOL_COLOR = {"IterOrbit": S[1], "RM": S[0], "VEQ": S[2], "DP-iso": S[3], "CaLiG": S[4], "OrbitSI": S[5], "GraphQL": S[6]}
+TOOL_COLOR = {"IterOrbit": S[1], "RM": S[0], "VEQ": S[2], "DP-iso": S[3], "CaLiG": S[4], "OrbitSI": S[5], "GraphQL": "#1f78b4"}
 TOOL_MARKER = {"IterOrbit": "D", "RM": "s", "CaLiG": "^", "VEQ": "o", "DP-iso": "v", "OrbitSI": "P", "GraphQL": "p"}
 PLOT_TOOLS = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
-SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL"}
+SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL"}
 MODES = ["Baseline", "OrbitSI", "IterOrbit"]
-MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$\mathbf{I_{max}=1}$ (≈ OSI)",
-              "IterOrbit": r"$\mathbf{I_{max}=0}$ (IO, to fixpoint)"}
-MODE_LABEL_PLAIN = {"Baseline": "Baseline", "OrbitSI": r"$\mathbf{I_{max}=1}$", "IterOrbit": r"$\mathbf{I_{max}=0}$"}
+MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$ ($\approx$ OSI)",
+              "IterOrbit": r"$T_{\max}=0$ (IO, to fixpoint)"}
+MODE_LABEL_PLAIN = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$", "IterOrbit": r"$T_{\max}=0$"}
 MODE_COLOR = {"Baseline": S[2], "OrbitSI": S[0], "IterOrbit": S[1]}
 MODE_HATCH = {"Baseline": "//", "OrbitSI": "\\\\", "IterOrbit": "xx"}
 SIZES = [3, 4, 5]
@@ -110,22 +110,59 @@ SIZE_LINESTYLE = {3: "solid", 4: "dashed", 5: "dotted"}
 
 COLUMN_IN = 238.96 / 72.27   # svjour3 two-column \columnwidth
 TEXT_IN = 495.0 / 72.27      # \textwidth
-PRINT_TICK_PT = 7.5          # printed size of a style-guide size-10 tick label
-FONT = 1.0                   # multiplier on every style-guide font size, set by setup()
+TEXT_PT = 9.0                # printed size of all figure text: between the paper's captions (~8.5 pt) and body (10 pt)
+FONT = TEXT_PT               # drawn size that prints at TEXT_PT, set by setup()
+FIT = 1.0                    # correction to setup()'s scale, found by fitted() from the saved PDF's width
+LAST_FIT = 1.0               # what save() measured: TEXT_PT / the size the text would print at
+FITTING = False              # inside fitted(): save() writes nothing until the printed size is right
+PRINT_WIDTH = {}             # set by setup(): the printed width (inches) assumed for a figure not in the paper
+# LaTeX typesets the figures' text in the paper's own font (Computer Modern, T1: the cm-super Type 1 fonts, embedded).
+TEX_RC = {"text.usetex": True, "font.family": "serif", "font.serif": ["Computer Modern Roman"],
+          "text.latex.preamble": r"\usepackage[T1]{fontenc}\usepackage{amsmath}", "pdf.fonttype": 42}
 
 
-def fs(size):
-    """A style-guide font size (ticks 10, axis labels 12, global labels 14, ...), scaled for print."""
-    return size * FONT
+def _paper_widths():
+    """Printed width (inches) of each figure the paper includes, from main.tex's \\includegraphics widths."""
+    tex = PAPER_FIG_DIR.parent / "main.tex"
+    if not tex.exists():
+        return {}
+    unit = {"linewidth": COLUMN_IN, "columnwidth": COLUMN_IN, "textwidth": TEXT_IN}
+    pat = r"\\includegraphics\[width=([0-9.]*)\\(linewidth|columnwidth|textwidth)\]\{figures/([^}.]+)(?:\.pdf)?\}"
+    widths = {}
+    for env, body in re.findall(r"\\begin\{(figure\*?)\}(.*?)\\end\{\1\}", tex.read_text(), re.S):
+        for factor, u, name in re.findall(pat, body):
+            # \linewidth is the text width inside figure*, the column width inside figure
+            base = TEXT_IN if (u == "linewidth" and env == "figure*") else unit[u]
+            widths[name] = float(factor or 1) * base
+    return widths
+
+
+PAPER_WIDTH = _paper_widths()
+
+
+def fs():
+    """The drawn font size of all figure text (it prints at TEXT_PT)."""
+    return FONT
+
+
+def bold(text):
+    """Bold text, for panel titles and block headings (LaTeX ignores fontweight)."""
+    return rf"\textbf{{{text}}}"
 
 
 def setup(fig_width=None, print_width=COLUMN_IN):
-    """Start a figure drawn fig_width inches wide that prints print_width wide: sets the font scale."""
+    """Start a figure drawn fig_width inches wide that prints print_width wide: sets the font scale. save()
+    measures the saved figure against the paper's \\includegraphics width, and fitted() redraws the figure
+    until its text prints at TEXT_PT."""
     global FONT
-    FONT = PRINT_TICK_PT / 10 * fig_width / print_width if fig_width else 1.0
-    matplotlib._mathtext.SHRINK_FACTOR = 0.8
-    sns.set_context("paper", font_scale=1.2 * FONT)
+    FONT = TEXT_PT * (fig_width / print_width if fig_width else 1.0) * FIT
+    PRINT_WIDTH["current"] = print_width
+    sns.set_context("paper")
     sns.set_style("whitegrid")
+    plt.rcParams.update(TEX_RC)
+    plt.rcParams.update({k: FONT for k in ("font.size", "axes.titlesize", "axes.labelsize", "xtick.labelsize",
+                                           "ytick.labelsize", "legend.fontsize", "legend.title_fontsize",
+                                           "figure.titlesize")})
 
 
 def gmean(x, floor=1e-3):
@@ -135,10 +172,9 @@ def gmean(x, floor=1e-3):
 
 def style_axis(ax, title=None, tick_size=10):
     if title:
-        ax.set_title(title, fontweight="bold", fontsize=fs(11))
+        ax.set_title(bold(title), fontsize=fs())
     for label in ax.get_xticklabels() + ax.get_yticklabels():
-        label.set_fontweight("bold")
-        label.set_fontsize(fs(tick_size))
+        label.set_fontsize(fs())
     ax.tick_params(labelbottom=True, labelleft=True)
     sns.despine(ax=ax)
 
@@ -158,7 +194,7 @@ def block_heading(fig, axes, text, pad=0.008, fontsize=13):
     _, _, _, y1 = _extent(fig, axes)
     pos = [ax.get_position() for ax in axes]
     xc = (min(p.x0 for p in pos) + max(p.x1 for p in pos)) / 2
-    fig.text(xc, y1 + pad, text, ha="center", va="bottom", weight="bold", fontsize=fs(fontsize))
+    fig.text(xc, y1 + pad, bold(text), ha="center", va="bottom", fontsize=fs())
 
 
 def shared_ylabel(fig, axes, text, pad=0.01, fontsize=12):
@@ -166,7 +202,7 @@ def shared_ylabel(fig, axes, text, pad=0.01, fontsize=12):
     x0, _, _, _ = _extent(fig, axes)
     pos = [ax.get_position() for ax in axes]
     yc = (min(p.y0 for p in pos) + max(p.y1 for p in pos)) / 2
-    fig.text(x0 - pad, yc, text, rotation=90, ha="right", va="center", weight="bold", fontsize=fs(fontsize))
+    fig.text(x0 - pad, yc, text, rotation=90, ha="right", va="center", fontsize=fs())
 
 
 def shared_xlabel(fig, axes, text, pad=0.008, fontsize=12):
@@ -174,7 +210,7 @@ def shared_xlabel(fig, axes, text, pad=0.008, fontsize=12):
     _, y0, _, _ = _extent(fig, axes)
     pos = [ax.get_position() for ax in axes]
     xc = (min(p.x0 for p in pos) + max(p.x1 for p in pos)) / 2
-    fig.text(xc, y0 - pad, text, ha="center", va="top", weight="bold", fontsize=fs(fontsize))
+    fig.text(xc, y0 - pad, text, ha="center", va="top", fontsize=fs())
 
 
 def bench_grid(figsize, hspace=0.62, wspace=0.32, block_gap=0, **adjust):
@@ -245,9 +281,8 @@ def legend_row(fig, title, handles, y, fontsize=10, **kw):
     leg = fig.legend(handles=[t] + handles, bbox_to_anchor=(0.5, y), loc="center", ncol=len(handles) + 1,
                      frameon=False, **kw)
     for text in leg.get_texts():
-        text.set_fontweight("bold")
-        text.set_fontsize(fs(fontsize))
-    leg.get_texts()[0].set_fontsize(fs(fontsize + 1))
+        text.set_fontsize(fs())
+    leg.get_texts()[0].set_fontsize(fs())
     return leg
 
 
@@ -260,9 +295,20 @@ def row_major(handles, ncol):
 
 def save(fig, name, paper=True):
     """Shows the figure in a notebook and, with SAVE_FIGURES, writes it as PDF (paper figures to PAPER_FIG_DIR,
-    the others to EXTRA_FIG_DIR); then closes it."""
+    the others to EXTRA_FIG_DIR); then closes it. Within fitted(), it first measures the size the text would print
+    at (the tight-cropped PDF is scaled to the paper's \\includegraphics width) and, if that is off, only records
+    the correction."""
+    global LAST_FIT
     boxes = [t.get_bbox_patch() for t in fig.findobj(matplotlib.text.Text) if t.get_bbox_patch() is not None]
     extra = fig.get_default_bbox_extra_artists() + fig.texts + fig.legends + boxes if boxes else None
+    fig.canvas.draw()
+    saved_in = fig.get_tightbbox(fig.canvas.get_renderer(), bbox_extra_artists=extra).width + 2 * 0.03
+    printed_pt = FONT * PAPER_WIDTH.get(name, PRINT_WIDTH.get("current", saved_in)) / saved_in
+    LAST_FIT = TEXT_PT / printed_pt
+    if FITTING and abs(LAST_FIT - 1) > 0.01:
+        plt.close(fig)
+        return
+    print(f"{name}: text prints at {printed_pt:.2f} pt")
     if SAVE_FIGURES:
         out = PAPER_FIG_DIR if paper else EXTRA_FIG_DIR
         out.mkdir(parents=True, exist_ok=True)
@@ -275,10 +321,29 @@ def save(fig, name, paper=True):
     plt.close(fig)
 
 
+def fitted(func):
+    """Draws a figure function until save() finds its text prints at TEXT_PT (within 1%), then saves it."""
+    @functools.wraps(func)
+    def draw(*args, **kw):
+        global FIT, FITTING
+        FIT, FITTING = 1.0, True
+        try:
+            for _ in range(6):
+                func(*args, **kw)
+                if abs(LAST_FIT - 1) <= 0.01:
+                    return
+                FIT *= LAST_FIT
+            FITTING = False
+            func(*args, **kw)   # not converged: save the last attempt anyway (save() prints its size)
+        finally:
+            FIT, FITTING = 1.0, False
+    return draw
+
+
 def ms_tick(v, _):
-    """0.1, 1, 10 as plain numbers, 100 and up as bold powers of ten."""
+    """0.1, 1, 10 as plain numbers, 100 and up as powers of ten."""
     if v >= 100:
-        return rf"$\mathbf{{10^{{{int(round(np.log10(v)))}}}}}$"
+        return rf"$10^{{{int(round(np.log10(v)))}}}$"
     return f"{v:g}"
 
 
@@ -603,7 +668,7 @@ benchmarks();
 
 # %% [markdown]
 # ## Filtering on labelled graphs and without labels
-# The single pass ($I_{max}=1$, "OrbitSI" mode in the CSVs) and the fixpoint ($I_{max}=0$, "IterOrbit"), as
+# The single pass ($T_{\max}=1$, "OrbitSI" mode in the CSVs) and the fixpoint ($T_{\max}=0$, "IterOrbit"), as
 # plotted in `filter_tradeoff.pdf` (mean reduction, geometric-mean time) and `iteration_gain.pdf`.
 
 # %%
@@ -740,6 +805,7 @@ params_section();
 # geometric-mean time and arithmetic-mean reduction, lines their 95% confidence intervals.
 
 # %%
+@fitted
 def fig_filter_tradeoff():
     setup(6.6)
     SHOWN = {"imsm": ["wordnet", "patents", "eu2005", "human"],
@@ -791,7 +857,7 @@ def fig_filter_tradeoff():
         ax.xaxis.set_minor_formatter(mticker.NullFormatter())
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=4))
         style_axis(ax, title, tick_size=10)
-        ax.title.set_fontsize(fs(11))
+        ax.title.set_fontsize(fs())
 
     fig = plt.figure(figsize=(6.6, 8.8))
     BLOCK_GAP = 0.04
@@ -809,18 +875,16 @@ def fig_filter_tradeoff():
         panel(ax, mcc[mcc.dataset == ds], LABEL[ds])
     block_heading(fig, axes[:4], "Labelled", fontsize=12)
     block_heading(fig, axes[4:], "Unlabelled", fontsize=12)
-    shared_ylabel(fig, axes, "Mean reduction (%)")
+    shared_ylabel(fig, axes, r"Mean reduction (\%)")
     shared_xlabel(fig, axes, "Total filtering time (ms, log scale)")
     mode_h = [plt.Line2D([0], [0], marker="o", linestyle="none", markersize=9, markerfacecolor="none",
                          markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL[m]) for m in MODES2]
     size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle=SIZE_LINESTYLE[s], color="black", markersize=9,
-                         markerfacecolor="none", markeredgecolor="black", markeredgewidth=EDGE, label=f"K{s}") for s in SIZES]
-    leg = fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.975), loc="center", ncol=2, frameon=False,
-                     columnspacing=1.0, handletextpad=0.2)
-    for t in leg.get_texts():
-        t.set_fontweight("bold")
-        t.set_fontsize(fs(10))
-    legend_row(fig, "Graphlet Size:", size_h, 0.94, fontsize=10, columnspacing=1.0, handletextpad=0.4, handlelength=2.4)
+                         markerfacecolor="none", markeredgecolor="black", markeredgewidth=EDGE, label=rf"$g={s}$") for s in SIZES]
+    fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.975), loc="center", ncol=2, frameon=False,
+               columnspacing=1.0, handletextpad=0.2)
+    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.94), loc="center", ncol=3, frameon=False,
+               columnspacing=1.2, handletextpad=0.4, handlelength=2.0)
     save(fig, "filter_tradeoff")
 
 
@@ -828,83 +892,101 @@ fig_filter_tradeoff()
 
 # %% [markdown]
 # ### Figure `iteration_gain.pdf`
-# Per-round cost and gain of iterating in the end-to-end configuration (labelled g=4, solid to $I_{max}=3$;
+# Per-round cost and gain of iterating in the end-to-end configuration (labelled g=4, solid to $T_{\max}=3$;
 # unlabelled g=5 to the fixpoint).
 
 # %%
+@fitted
 def fig_iteration_gain():
     setup(6.6)
     Z = 1.96
     E2E_ROUND = 3
 
     def trajectories(rounds_csv, g, datasets, drop=frozenset()):
+        """Per pattern and round: lfold, the log of round 1's candidates over round t's (a refuted pair counts as one
+        candidate per pattern vertex), lratio, the log of the cumulative cost over round 1's, and refuted (by round
+        t, not in round 1). A run that has converged or refuted the pair is carried forward."""
         r = csv(rounds_csv)
         r = r[(r.graphlet_size == g) & r.dataset.isin(datasets)]
         r = r[[k not in drop for k in zip(r.dataset, r.pattern_name)]]
         out = []
         for ds, d in r.groupby("dataset"):
             T = int(d["round"].max())
-            red = d.pivot_table(index="pattern_name", columns="round", values="pct_of_sj_baseline").reindex(columns=range(1, T + 1)).ffill(axis=1)
+            cand = d.pivot_table(index="pattern_name", columns="round", values="avg_candidates").reindex(columns=range(1, T + 1)).ffill(axis=1)
             cost = d.pivot_table(index="pattern_name", columns="round", values="cumulative_cost_ms").reindex(columns=range(1, T + 1)).ffill(axis=1)
-            gain = red[[1]].values - red
+            c = cand.clip(lower=1.0)
+            lfold = np.log(c[[1]].values / c)
             lratio = np.log(cost.clip(lower=1e-3).div(cost[1].clip(lower=1e-3), axis=0))
             for t in range(1, T + 1):
-                out.append(pd.DataFrame({"dataset": ds, "round": t, "gain": gain[t], "lratio": lratio[t]}))
+                out.append(pd.DataFrame({"dataset": ds, "round": t, "lfold": lfold[t], "lratio": lratio[t],
+                                         "refuted": (cand[t] == 0) & (cand[1] > 0)}))
         return pd.concat(out, ignore_index=True)
 
     def panel(ax, p, datasets, title, mark_round=None):
         m = p.groupby(["dataset", "round"]).agg(
-            gain=("gain", "mean"), gse=("gain", lambda x: Z * x.std(ddof=1) / np.sqrt(len(x))),
-            lr=("lratio", "mean"), lse=("lratio", lambda x: Z * x.std(ddof=1) / np.sqrt(len(x))), n=("gain", "size"))
+            lf=("lfold", "mean"), fse=("lfold", lambda x: Z * x.std(ddof=1) / np.sqrt(len(x))),
+            lr=("lratio", "mean"), lse=("lratio", lambda x: Z * x.std(ddof=1) / np.sqrt(len(x))), n=("lfold", "size"),
+            refuted=("refuted", "sum"))
         colors = dict(zip(datasets, sns.color_palette("Dark2", 8)))
+        labels = {}
         for ds in datasets:
             r = m.loc[ds]
             T = r.index.max()
             k = min(mark_round or T, T)
-            x, y = np.exp(r.lr), r.gain
+            x, y = np.exp(r.lr), np.exp(r.lf)
+            labels[ds] = LABEL[ds] + (f" (+{int(r.loc[k].refuted)})" if r.loc[k].refuted else "")
             col = colors[ds]
-            ax.plot(x.loc[:k], y.loc[:k], color=col, linewidth=1.6, marker="o", markersize=4, markerfacecolor="white",
+            ax.plot(x.loc[:k], y.loc[:k], color=col, linewidth=1.6, marker="o", markersize=6.5, markerfacecolor="white",
                     markeredgecolor=col, zorder=2)
             if T > k:
-                ax.plot(x.loc[k:], y.loc[k:], color=col, linewidth=1.2, linestyle="dotted", marker="o", markersize=3,
+                ax.plot(x.loc[k:], y.loc[k:], color=col, linewidth=1.2, linestyle="dotted", marker="o", markersize=5,
                         markerfacecolor="white", markeredgecolor=col, alpha=0.8, zorder=2)
             e = r.loc[k]
-            xc = np.exp(e.lr)
-            ax.errorbar(xc, e.gain, xerr=[[xc - xc / np.exp(e.lse)], [xc * np.exp(e.lse) - xc]], yerr=e.gse,
+            xc, yc = np.exp(e.lr), np.exp(e.lf)
+            ax.errorbar(xc, yc, xerr=[[xc - xc / np.exp(e.lse)], [xc * np.exp(e.lse) - xc]],
+                        yerr=[[yc - yc / np.exp(e.fse)], [yc * np.exp(e.fse) - yc]],
                         fmt=TOOL_MARKER["IterOrbit"], markersize=8, markerfacecolor=col, markeredgecolor="black",
                         markeredgewidth=0.8, ecolor=col, elinewidth=1.2, capsize=3, capthick=1.2, zorder=4)
             last = r.loc[T]
-            print(f"  {ds:14s} n={int(e.n):3d}  rounds 1..{T}: " + "  ".join(f"r{t} {np.exp(r.loc[t].lr):.2f}x/{r.loc[t].gain:.1f}pp" for t in r.index[: min(T, 6)])
-                  + (f"  ... r{T} {np.exp(last.lr):.2f}x/{last.gain:.1f}pp" if T > 6 else ""))
+            print(f"  {ds:14s} n={int(e.n):3d}  rounds 1..{T}: " + "  ".join(f"r{t} {np.exp(r.loc[t].lr):.2f}x/{np.exp(r.loc[t].lf):.2f}x" for t in r.index[: min(T, 6)])
+                  + (f"  ... r{T} {np.exp(last.lr):.2f}x/{np.exp(last.lf):.2f}x" if T > 6 else "")
+                  + f"  refuted by r{k}: {int(e.refuted)}, by r{T}: {int(last.refuted)}"
+                  + (f"  (r{k} captures {100 * e.lf / last.lf:.1f}% of the log fold at {100 * np.exp(e.lr - last.lr):.1f}% of the cost)"
+                     if k < T and last.lf > 0 else ""))
         ax.set_xscale("log")
-        ax.axhline(0, color="gray", linewidth=0.8, zorder=1)
+        ax.set_yscale("log")
+        ax.axhline(1, color="gray", linewidth=0.8, zorder=1)
+        times = mticker.FuncFormatter(lambda v, _: f"{v:g}" + r"$\times$")
         ax.xaxis.set_major_locator(mticker.FixedLocator([1, 1.5, 2, 3, 4, 5]))
-        ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}" + r"$\times$"))
+        ax.xaxis.set_major_formatter(times)
         ax.xaxis.set_minor_formatter(mticker.NullFormatter())
         ax.set_xlim(0.97, np.exp(m.lr + m.lse).max() * 1.08)
-        ax.set_ylim(-2, (m.gain + m.gse).max() * 1.08)
+        top = np.exp(m.lf + m.fse).max() * 1.15
+        ax.yaxis.set_major_locator(mticker.FixedLocator([v for v in (1, 1.5, 2, 3, 5, 10, 20, 50, 100, 200, 500, 1000)
+                                                          if v <= top and (top < 6 or v not in (1.5, 3))]))
+        ax.yaxis.set_major_formatter(times)
+        ax.yaxis.set_minor_formatter(mticker.NullFormatter())
+        ax.set_ylim(0.95, top)
         style_axis(ax, title)
-        handles = [plt.Line2D([0], [0], color=colors[ds], linewidth=3, label=LABEL[ds]) for ds in datasets]
-        leg = ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=fs(10),
+        handles = [plt.Line2D([0], [0], color=colors[ds], linewidth=3, label=labels[ds]) for ds in datasets]
+        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=fs(),
                         handlelength=1.4, borderaxespad=0)
-        for t in leg.get_texts():
-            t.set_fontweight("bold")
 
     fig, axes = plt.subplots(2, 1, figsize=(6.6, 6.6))
     print("Labelled, g=4")
     panel(axes[0], trajectories("labelled_filter_fixpoint_rounds.csv", 4, PLOT_IMSM), PLOT_IMSM,
-          r"Labelled ($\mathbf{g=4}$; solid to $\mathbf{I_{max}=3}$)", E2E_ROUND)
+          r"Labelled ($g=4$; solid to $T_{\max}=3$)", E2E_ROUND)
     mcc = mcc_filtering()
     cheap = mcc[(mcc["mode"] == "IterOrbit") & (mcc.graphlet_size == 5) & mcc.cheap_refuted]
     print("Unlabelled, g=5")
     panel(axes[1], trajectories("unlabelled_filter_fixpoint_rounds.csv", 5, MCC, frozenset(zip(cheap.dataset, cheap.pattern_name))), MCC,
-          r"Unlabelled ($\mathbf{g=5}$, to the fixpoint)")
+          r"Unlabelled ($g=5$, to the fixpoint)")
     fig.subplots_adjust(top=0.95, bottom=0.1, left=0.12, right=0.76, hspace=0.38)
-    shared_ylabel(fig, axes, "Gain over round 1 (pp)")
+    shared_ylabel(fig, axes, "Fold reduction (vs. round 1)")
     fig.canvas.draw()
     y0 = fig.transFigure.inverted().transform(axes[1].get_tightbbox(fig.canvas.get_renderer()))[0][1]
     fig.text(0.5, y0 - 0.008, "Cumulative filtering cost relative to round 1", ha="center", va="top",
-             fontweight="bold", fontsize=fs(12))
+             fontsize=fs())
     save(fig, "iteration_gain")
 
 
@@ -918,6 +1000,7 @@ fig_iteration_gain()
 # filter-only run (its end-to-end build prints no candidate sets on this benchmark).
 
 # %%
+@fitted
 def fig_refutation():
     setup(7.2)
     FAMILIES = ["LV", "images-CVIU11", "meshes-CVIU11"]
@@ -971,11 +1054,11 @@ def fig_refutation():
         ax.set_ylim(0, 108)
         ax.set_yticks([0, 50, 100])
         style_axis(ax, f"{LABEL[fam]} (n={n})")
-        ax.title.set_fontsize(fs(9.5))
+        ax.title.set_fontsize(fs())
     for ax in axes[1:]:
         ax.tick_params(labelleft=False)
-    axes[0].set_ylabel("Unsat. pairs\nrefuted (%)", fontweight="bold", fontsize=fs(11))
-    fig.subplots_adjust(top=0.79, bottom=0.22, left=0.115, right=0.99, wspace=0.17)
+    axes[0].set_ylabel(r"Refuted (\%)", fontsize=fs())
+    fig.subplots_adjust(top=0.79, bottom=0.22, left=0.085, right=0.99, wspace=0.1)
     lines = [plt.Line2D([0], [0], color="black", linestyle="--", linewidth=1.5, label="LDF+NLF+AC")]
     legend_row(fig, "Refuted by:", lines, 0.965, columnspacing=1.0, handletextpad=0.4, handlelength=1.8)
     save(fig, "refutation")
@@ -1158,7 +1241,7 @@ def _cactus_finish(fig, axes, order, name):
     fig.subplots_adjust(top=0.83, bottom=0.095, left=0.13, right=0.975, hspace=0.42)
     for ax in axes:
         style_axis(ax)
-    axes[1].set_xlabel("Instances completed", fontweight="bold", fontsize=fs(12))
+    axes[1].set_xlabel("Instances completed", fontsize=fs())
     handles = [plt.Line2D([0], [0], color=CACTUS_COLOR[t], marker=CACTUS_MARKER[t], markerfacecolor="none",
                           markeredgecolor=CACTUS_COLOR[t], markeredgewidth=1.5, markersize=8,
                           linewidth=CACTUS_LINE_WIDTH.get(t, CACTUS_DEFAULT_WIDTH), linestyle=CACTUS_LINE_STYLE[t],
@@ -1169,14 +1252,13 @@ def _cactus_finish(fig, axes, order, name):
     left = min(inv.transform(ax.get_tightbbox(r))[0][0] for ax in axes)
     top, bottom = axes[0].get_position(), axes[1].get_position()
     fig.text(left - 0.012, (top.y1 + bottom.y0) / 2, "Time (ms)", rotation=90, ha="right", va="center",
-             weight="bold", fontsize=fs(12))
+             fontsize=fs())
     for row, y in ((handles[:4], 0.976), (handles[4:], 0.926)):
         leg = fig.legend(handles=row, bbox_to_anchor=((top.x0 + top.x1) / 2, y), loc="center",
                          ncol=len(row), frameon=False, borderpad=0, borderaxespad=0,
                          columnspacing=0.8, handletextpad=0.3, handlelength=2.6)
         for text in leg.get_texts():
-            text.set_fontweight("bold")
-            text.set_fontsize(fs(10))
+            text.set_fontsize(fs())
     save(fig, name)
 
 
@@ -1184,6 +1266,7 @@ CACTUS_TITLE = {"imsm": f"Labelled ({len(PLOT_IMSM)} graphs, 800 instances)",
                 "mccreesh": f"Unlabelled ({len(MCC)} families, 480 instances)"}
 
 
+@fitted
 def fig_cactus():
     setup(7.4)
     GLASGOW, FLOOR = "Glasgow", 1.0
@@ -1259,6 +1342,7 @@ def sgm(t, shift=SGM_SHIFT_MS):
     return float(np.exp(np.log(t + shift).mean()) - shift)
 
 
+@fitted
 def fig_e2e_phases(enum=False):
     N_BOOT = 2000
     PHASES = ((["read"] if INCLUDE_LOADING else []) + (["index"] if INCLUDE_INDEX else []) + ["filter", "order"]
@@ -1386,9 +1470,9 @@ def fig_e2e_phases(enum=False):
                            rotation_mode="anchor", ha="right", va="center")
         ax.tick_params(axis="x", length=0, pad=4)
         style_axis(ax)
-        ax.set_title(title, fontweight="bold", fontsize=fs(11), pad=fs(5))
+        ax.set_title(bold(title), fontsize=fs(), pad=0.4 * fs())
         for label in ax.get_xticklabels():
-            label.set_fontsize(fs(XTICK_SIZE))
+            label.set_fontsize(fs())
 
     # stack_rows sets the final height; this grid only places the panels side by side
     fig, lab, unl = bench_grid((13.5, 11.8), top=0.875, bottom=0.11, left=0.075, right=0.995, hspace=1.42,
@@ -1601,14 +1685,11 @@ orbit_section();
 # geometric-mean time and mean candidates, lines their 95% confidence intervals.
 
 # %%
-def fig_sota_filter():
-    import math
-    setup(13.5, TEXT_IN)
-    CI_ALPHA, CI_WIDTH, CI_CAP = 0.8, 1.4, 3
-    # hollow markers need the darker palette: the cactus plots' colours
-    COLOR = CACTUS_COLOR
-    EDGE = 2.2
-    Z = 1.96
+def sota_filter_data():
+    """The filtering comparison's data: the filters in plot order, and per benchmark (one row per instance and
+    filter: cost_ms, plus the index build with INCLUDE_INDEX, in column `index`; cand = mean candidates per
+    vertex, 0 when refuted) with its datasets, restricted to the instances OrbitSI and every baseline finished.
+    IterOrbit: g=4, I_max=3 labelled; g=5 to the fixpoint unlabelled."""
     ORDER = plot_tool_order()
     gqf = {b: graphql_filter(b) for b in ("imsm", "mccreesh")}
     if any(g is not None for g in gqf.values()):
@@ -1667,19 +1748,38 @@ def fig_sota_filter():
         keys = set(k[k == nb].index)
         return d[[x in keys for x in zip(d.dataset, d.pattern_name)]]
 
-    def yfmt(v, _):
-        return f"{v / 1000:g}k" if v >= 1000 else f"{v:g}"
-
-    def xfmt(v, _):
-        return rf"$\mathbf{{10^{{{int(round(math.log10(v)))}}}}}$" if v >= 100 else f"{v:g}"
-
-    fig, lab, unl = bench_grid((13.5, 9.6), top=0.88, bottom=0.085, left=0.075, right=0.995, hspace=0.72, wspace=0.28, block_gap=0.045)
-    for row, (bench, loader, axes) in enumerate((("imsm", labelled, lab), ("mccreesh", unlabelled, unl))):
+    out = {}
+    for bench, loader in (("imsm", labelled), ("mccreesh", unlabelled)):
         d, datasets = loader()
         d = restrict(d[d.dataset.isin(datasets)])
         if INCLUDE_INDEX:
             d = with_index(d.assign(tool=d.method), bench).drop(columns="tool")
             d["cost_ms"] = d.cost_ms + d["index"]
+        out[bench] = (d, datasets)
+    return ORDER, out
+
+
+@fitted
+def fig_sota_filter():
+    import math
+    setup(13.5, TEXT_IN)
+    CI_ALPHA, CI_WIDTH, CI_CAP = 0.8, 1.4, 3
+    # hollow markers need the darker palette: the cactus plots' colours
+    COLOR = CACTUS_COLOR
+    EDGE = 2.2
+    Z = 1.96
+    ORDER, data = sota_filter_data()
+
+    def yfmt(v, _):
+        return f"{v / 1000:g}k" if v >= 1000 else f"{v:g}"
+
+    def xfmt(v, _):
+        return rf"$10^{{{int(round(math.log10(v)))}}}$" if v >= 100 else f"{v:g}"
+
+    fig, lab, unl = bench_grid((13.5, 9.6), top=0.88, bottom=0.085, left=0.075, right=0.995, hspace=0.72, wspace=0.28, block_gap=0.045)
+    for row, (bench, axes) in enumerate((("imsm", lab), ("mccreesh", unl))):
+        d, datasets = data[bench]
+        if INCLUDE_INDEX:
             print(f"\n{bench}: mean index share of the plotted time: " + "  ".join(
                 f"{t} {100 * (g['index'] / g.cost_ms).mean():.0f}%" for t, g in d.groupby("method")))
         pooled = d.groupby("method").agg(n=("cand", "size"), cost=("cost_ms", lambda c: gmean(c, 1e-3)),
@@ -1732,6 +1832,121 @@ def fig_sota_filter():
 
 
 fig_sota_filter()
+
+
+# %% [markdown]
+# ### The filtering comparison in one column (`sota_filter_column.pdf`)
+# The same instances as `sota_filter.pdf`, one row per dataset, every system against IterOrbit (at 1). Left: mean
+# candidates per vertex divided by IterOrbit's (log scale); a refuted pair counts as 1 candidate per vertex, the
+# fewest an unrefuted pair can have (IterOrbit refutes every Images pair, so a 0 would make the ratios infinite).
+# Right: geometric mean of each instance's filtering time divided by IterOrbit's (log scale), with 95% confidence
+# intervals of the paired ratios. The candidates have no whiskers. IterOrbit is the dashed line at 1, without markers.
+
+# %%
+@fitted
+def fig_sota_filter_column():
+    setup(6.4, COLUMN_IN)
+    COLOR = CACTUS_COLOR
+    EDGE, MS = 1.8, 7
+    CI_ALPHA, CI_WIDTH = 0.8, 1.2
+    Z = 1.96
+    IO = "IterOrbit"
+    ORDER, data = sota_filter_data()
+    draw = [t for t in ORDER if t != IO] + [IO]
+    IO_LW = 1.6
+    clims = [[1.0, 1.0], [1.0, 1.0]]   # candidates: one scale per benchmark (labelled ratios are 1-4x, unlabelled to 2,000x)
+    tlims = [1.0, 1.0]                 # time: one scale for both
+
+    def ratio_fmt(v, _):
+        return f"{v / 1000:g}k" if v >= 1000 else f"{v:g}"
+
+    fig = plt.figure(figsize=(6.4, 7.0))
+    gs = fig.add_gridspec(2, 2, height_ratios=[len(PLOT_IMSM), len(MCC)], hspace=0.2, wspace=0.1,
+                          left=0.2, right=0.98, top=0.9, bottom=0.1)
+    axes = [[fig.add_subplot(gs[r, c]) for c in range(2)] for r in range(2)]
+    for r, bench in enumerate(("imsm", "mccreesh")):
+        d, datasets = data[bench]
+        acand, atime = axes[r]
+        rows = []
+        print(f"\n{['Labelled', 'Unlabelled'][r]}: candidates / IterOrbit's (refuted = 1 per vertex), "
+              "time / IterOrbit's (geo mean of the paired ratios)")
+        for y, ds in enumerate(datasets):
+            x = d[d.dataset == ds]
+            cand = x.pivot_table(index="pattern_name", columns="method", values="cand").clip(lower=1.0)
+            cost = np.log(x.pivot_table(index="pattern_name", columns="method", values="cost_ms").clip(lower=1e-3))
+            n = x[x.method == "RM"].pattern_name.nunique()
+            rows.append(f"{LABEL[ds]} ({n})")
+            out = []
+            for t in draw:
+                if t not in cand or IO not in cand:
+                    continue
+                if t == IO:
+                    c, tr, h = 1.0, 1.0, 0.0
+                else:
+                    both = cand[[t, IO]].dropna()
+                    c = both[t].mean() / both[IO].mean()
+                    diff = (cost[t] - cost[IO]).dropna()
+                    tr = float(np.exp(diff.mean()))
+                    h = Z * diff.std(ddof=1) / np.sqrt(len(diff)) if len(diff) > 1 else 0.0
+                lo, hi = tr / np.exp(h), tr * np.exp(h)
+                out.append(f"{SHORT.get(t, t)} {c:.2g}/{tr:.2g}x")
+                clims[r] = [min(clims[r][0], c), max(clims[r][1], c)]
+                tlims = [min(tlims[0], lo), max(tlims[1], hi)]
+                if t == IO:   # IterOrbit is the dashed line at 1, no marker
+                    continue
+                kw = dict(marker=TOOL_MARKER[t], markersize=MS, markerfacecolor="none", markeredgecolor=COLOR[t],
+                          markeredgewidth=EDGE, linestyle="none", zorder=3)
+                acand.plot(c, y, **kw)
+                atime.errorbar(tr, y, xerr=[[tr - lo], [hi - tr]], fmt="none", ecolor=COLOR[t],
+                               elinewidth=CI_WIDTH, alpha=CI_ALPHA, zorder=2)
+                atime.plot(tr, y, **kw)
+            print(f"  {ds:14s} n={n:3d}  " + "  ".join(out))
+        for ax in (acand, atime):
+            ax.set_ylim(len(datasets) - 0.5, -0.5)
+            ax.set_yticks(range(len(datasets)))
+            ax.set_yticklabels(rows)
+            for y in range(len(datasets) - 1):   # row separators instead of grid lines through the markers
+                ax.axhline(y + 0.5, color="0.85", linewidth=0.8, zorder=0)
+            ax.grid(axis="y", visible=False)
+            ax.axvline(1.0, color=COLOR[IO], linewidth=IO_LW, linestyle="--", zorder=1)
+            ax.set_xscale("log")
+            style_axis(ax)
+            ax.tick_params(axis="y", length=0)
+        atime.tick_params(labelleft=False)
+        acand.text(-0.02, 1.0, ["Labelled", "Unlabelled"][r], transform=acand.transAxes, ha="right", va="bottom",
+                   fontsize=fs())
+    axes[0][1].sharex(axes[1][1])
+    axes[0][1].tick_params(labelbottom=False)
+    for ax, (lo, hi), pad in ((axes[0][0], clims[0], 1.15), (axes[1][0], clims[1], 1.6), (axes[1][1], tlims, 1.6)):
+        lo, hi = lo / pad, hi * pad
+        ax.set_xlim(lo, hi)
+        ticks = [v for v in (0.01, 0.1, 1, 10, 100, 1000, 10000) if lo <= v <= hi]
+        if len(ticks) < 3:   # a narrow range: label 1, 2, 3, ... instead of decades
+            ticks = [v for v in (0.5, 1, 2, 3, 4, 5, 6, 8) if lo <= v <= hi]
+        ax.set_xticks(ticks)
+        ax.xaxis.set_minor_formatter(mticker.NullFormatter())
+        ax.xaxis.set_major_formatter(mticker.FuncFormatter(ratio_fmt))
+    axes[1][0].set_xlabel("Candidates", fontsize=fs())
+    axes[1][1].set_xlabel("Filter + index time" if INCLUDE_INDEX else "Filter time",
+                          fontsize=fs())
+    for ax in axes[1] + [axes[0][0]]:
+        style_axis(ax)
+        ax.tick_params(axis="y", length=0)
+    axes[1][1].tick_params(labelleft=False)
+    handles = [plt.Line2D([0], [0], marker=TOOL_MARKER[t], linestyle="none", markersize=MS, markerfacecolor="none",
+                          markeredgecolor=COLOR[t], markeredgewidth=EDGE, label=SHORT.get(t, t)) if t != IO else
+               plt.Line2D([0], [0], color=COLOR[IO], linestyle="--", linewidth=IO_LW, label=SHORT[IO]) for t in ORDER]
+    # two legends, one per row, so the shorter second row is centred too; both centred over the panels
+    xc = (axes[0][0].get_position().x0 + axes[0][1].get_position().x1) / 2
+    for part, y in ((handles[:4], 0.958), (handles[4:], 0.925)):
+        leg = fig.legend(handles=part, ncol=len(part), loc="lower center", bbox_to_anchor=(xc, y),
+                         frameon=False, columnspacing=1.2, handletextpad=0.3, borderpad=0.1)
+        for text in leg.get_texts():
+            text.set_fontsize(fs())
+    save(fig, "sota_filter_column")
+
+
+fig_sota_filter_column()
 
 
 # %% [markdown]
@@ -1816,6 +2031,61 @@ def enum_section():
 enum_section()
 
 # %% [markdown]
+# ### Table `tab:enum`: per-query and shared index builds, with IterOrbit's label index off and on
+# The eight systems (the six, GuP, GraphQL). "per query": each run charged its whole index build; "shared": each data
+# graph's builds divided among the instances on it that every system completed (`with_index`, "amortised").
+# IterOrbit runs twice: without an index (the paper's runs, `enum_e2e.csv`), and with its label index (the
+# enumeration sweep's first runs, `iterorbit_runs.csv` sweep `enum_label_index`, same binary and flags otherwise),
+# whose build is charged like the baselines' (`index_build_times.csv` `iterorbit_used_ms`).
+
+# %%
+def enum_label_index_runs(bench):
+    """IterOrbit's completed enumeration runs with its label index on, in the frame of enum_e2e.csv."""
+    r = csv("iterorbit_runs.csv")
+    r = r[(r.sweep == "enum_label_index") & (r.bench == bench) & (r.status == "COMPLETED")]
+    return pd.DataFrame({"bench": bench, "tool": "IterOrbit", "dataset": r.dataset, "pattern_name": r.pattern_name,
+                         "status": "COMPLETED", "read": r.load_ms, "filter": r.filter_ms,
+                         "order": r.order_us.fillna(0) / 1000.0, "symmetry": r.symmetry_ms.fillna(0),
+                         "enumerate": r.search_ms.fillna(0), "label_index": True})
+
+
+def enum_shared_index():
+    systems = SEVEN + [GRAPHQL]
+    e = csv("enum_e2e.csv")
+    out = {}
+    for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
+        base = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)]
+        gq = graphql_phases(bench, "enum")
+        if gq is not None:
+            base = pd.concat([base, gq[gq.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED")], ignore_index=True)
+        li = enum_label_index_runs(bench)
+        variants = (("label index off (paper)", base),
+                    ("label index on", pd.concat([base[base.tool != "IterOrbit"], li[li.dataset.isin(datasets)]],
+                                                 ignore_index=True)))
+        print(f"\n==== {BENCH[bench]}: enumeration, IterOrbit's speed-up over each system (instances both completed)")
+        for name, x in variants:
+            tabs = {}
+            for charge in ("per query", "amortised"):
+                y = with_index(x, bench, charge=charge)
+                y["t"] = phase_time(y)
+                tabs[charge] = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t",
+                                             aggfunc="first").reindex(columns=systems)
+            out[(bench, name)] = tabs
+            print(f"  IterOrbit {name}")
+            for s in systems:
+                cells = []
+                for charge, t in tabs.items():
+                    fast = int(t.eq(t.min(axis=1), axis=0).sum()[s])
+                    k = t[s].notna() & t["IterOrbit"].notna()
+                    sp = f"{gmean(t[s][k] / t['IterOrbit'][k]):6.2f}x" if s != "IterOrbit" else "     --"
+                    cells.append(f"{charge}: fastest {fast:3d} speed-up {sp}")
+                print(f"    {SHORT.get(s, s):8s} done {int(tabs['per query'][s].notna().sum()):3d}  " + "  |  ".join(cells))
+    return out
+
+
+enum_shared_index();
+
+# %% [markdown]
 # ### By pattern size and density (Table `tab:size-density`, from the enumeration runs)
 # Per bin: instances any system completed, how many each system completed and won, and IterOrbit's speed-up
 # over each system. Enumeration compares eight systems (the six, GuP and GraphQL; indexes charged per query, as in
@@ -1892,6 +2162,7 @@ size_density("enum")
 # legend by its geometric mean over the instances all seven completed).
 
 # %%
+@fitted
 def fig_enum_cactus():
     setup(7.4)
     GUP = "GuP"
