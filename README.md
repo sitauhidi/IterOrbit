@@ -172,8 +172,10 @@ originals on subgraphs of a given graph; its header comment gives the build line
 
 - `analysis/analysis.ipynb`: the notebook that computes everything from the experiments' results, one section
   per figure, table or subsection, with its outputs. `analysis/analysis.py` is the same code as a script; the
-  notebook is generated from it. Both read the results as CSV files from `analysis/data/`, which is not part of
-  this repository.
+  notebook is generated from it. Both read the results as CSV files from `analysis/data/`.
+- `analysis/data/`: the experiments' results as CSV files (`MANIFEST.csv` lists each with its source and row count),
+  built from the experiments' logs by `analysis/build_data.py`, which needs those logs and is not needed to rerun
+  the analysis.
 - `slurm/`: the SLURM scripts that run IterOrbit's experiments and write those logs (see `slurm/README.md`).
 - `baseline/`: the patches the paper's comparison applied to the baselines' upstream sources (`subgraphmatching-mccreesh` and `-filteronly` for SubgraphMatchingSurvey `eb3ab43`, whose own candidate printing is left as upstream has it; `gup-timed` for GuP `fbaf103`), each applied with `patch -p1` to a copy of the checkout.
 

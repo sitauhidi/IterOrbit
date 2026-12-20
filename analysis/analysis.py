@@ -3,7 +3,6 @@
 #
 # Every number, table and figure of the paper, and the exploratory analyses behind it, from the CSVs in
 # `analysis/data/` (built once from the experiments' logs by `analysis/build_data.py`; this script reads no log).
-# Neither the CSVs nor `build_data.py` are in the repository; both are available from the authors on request.
 #
 # Run it as a script (`python analysis/analysis.py`) or open it as a notebook: the `# %%` lines are cells
 # (VS Code and Jupyter with Jupytext read them; `jupytext --to notebook analysis/analysis.py` writes an
@@ -50,7 +49,7 @@ def _find_root():
     for p in [here, *here.parents]:
         if (p / "analysis" / "data" / "MANIFEST.csv").exists():
             return p
-    raise FileNotFoundError("analysis/data not found (the CSVs are available from the authors on request)")
+    raise FileNotFoundError("analysis/data not found")
 
 
 ROOT = _find_root()
