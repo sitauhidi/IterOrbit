@@ -116,9 +116,11 @@ FIT = 1.0                    # correction to setup()'s scale, found by fitted() 
 LAST_FIT = 1.0               # what save() measured: TEXT_PT / the size the text would print at
 FITTING = False              # inside fitted(): save() writes nothing until the printed size is right
 PRINT_WIDTH = {}             # set by setup(): the printed width (inches) assumed for a figure not in the paper
-# LaTeX typesets the figures' text in the paper's own font (Computer Modern, T1: the cm-super Type 1 fonts, embedded).
+# LaTeX typesets the figures' text in the paper's own font (Computer Modern, T1: the cm-super Type 1 fonts, embedded),
+# all of it bold, math included (LaTeX ignores fontweight).
 TEX_RC = {"text.usetex": True, "font.family": "serif", "font.serif": ["Computer Modern Roman"],
-          "text.latex.preamble": r"\usepackage[T1]{fontenc}\usepackage{amsmath}", "pdf.fonttype": 42}
+          "text.latex.preamble": r"\usepackage[T1]{fontenc}\usepackage{amsmath}\AtBeginDocument{\bfseries\boldmath}",
+          "pdf.fonttype": 42}
 
 
 def _paper_widths():
@@ -140,14 +142,9 @@ def _paper_widths():
 PAPER_WIDTH = _paper_widths()
 
 
-def fs():
-    """The drawn font size of all figure text (it prints at TEXT_PT)."""
-    return FONT
-
-
-def bold(text):
-    """Bold text, for panel titles and block headings (LaTeX ignores fontweight)."""
-    return rf"\textbf{{{text}}}"
+def fs(pt=TEXT_PT):
+    """The drawn font size of text that prints at pt points (default TEXT_PT, the size of all figure text)."""
+    return FONT * pt / TEXT_PT
 
 
 def setup(fig_width=None, print_width=COLUMN_IN):
@@ -172,7 +169,7 @@ def gmean(x, floor=1e-3):
 
 def style_axis(ax, title=None, tick_size=10):
     if title:
-        ax.set_title(bold(title), fontsize=fs())
+        ax.set_title(title, fontsize=fs())
     for label in ax.get_xticklabels() + ax.get_yticklabels():
         label.set_fontsize(fs())
     ax.tick_params(labelbottom=True, labelleft=True)
@@ -194,7 +191,7 @@ def block_heading(fig, axes, text, pad=0.008, fontsize=13):
     _, _, _, y1 = _extent(fig, axes)
     pos = [ax.get_position() for ax in axes]
     xc = (min(p.x0 for p in pos) + max(p.x1 for p in pos)) / 2
-    fig.text(xc, y1 + pad, bold(text), ha="center", va="bottom", fontsize=fs())
+    fig.text(xc, y1 + pad, text, ha="center", va="bottom", fontsize=fs())
 
 
 def shared_ylabel(fig, axes, text, pad=0.01, fontsize=12):
@@ -881,10 +878,11 @@ def fig_filter_tradeoff():
                          markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL[m]) for m in MODES2]
     size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle=SIZE_LINESTYLE[s], color="black", markersize=9,
                          markerfacecolor="none", markeredgecolor="black", markeredgewidth=EDGE, label=rf"$g={s}$") for s in SIZES]
-    fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.975), loc="center", ncol=2, frameon=False,
-               columnspacing=1.0, handletextpad=0.2)
-    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.94), loc="center", ncol=3, frameon=False,
-               columnspacing=1.2, handletextpad=0.4, handlelength=2.0)
+    # one mode per row: in bold, the two side by side are wider than the panels
+    fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.955), loc="lower center", ncol=1, frameon=False,
+               handletextpad=0.2, borderaxespad=0, labelspacing=0.2)
+    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.955), loc="upper center", ncol=3, frameon=False,
+               columnspacing=1.2, handletextpad=0.4, handlelength=2.0, borderaxespad=0)
     save(fig, "filter_tradeoff")
 
 
@@ -1470,9 +1468,9 @@ def fig_e2e_phases(enum=False):
                            rotation_mode="anchor", ha="right", va="center")
         ax.tick_params(axis="x", length=0, pad=4)
         style_axis(ax)
-        ax.set_title(bold(title), fontsize=fs(), pad=0.4 * fs())
-        for label in ax.get_xticklabels():
-            label.set_fontsize(fs())
+        ax.set_title(title, fontsize=fs(), pad=0.4 * fs())
+        for label in ax.get_xticklabels():   # 8 pt: the rotated system names are tight in bold
+            label.set_fontsize(fs(8))
 
     # stack_rows sets the final height; this grid only places the panels side by side
     fig, lab, unl = bench_grid((13.5, 11.8), top=0.875, bottom=0.11, left=0.075, right=0.995, hspace=1.42,
