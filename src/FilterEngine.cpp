@@ -192,7 +192,13 @@ bool FilterEngine::run() {
         last_round_ran_orbit = run_orbit_this_round;
 
         size_t curr_count = getCandidateCount();
-        if ((run_orbit_this_round || !enable_orbit_filter) && curr_count == prev_count) {
+        // Round 1's NLF and arc consistency ran on the full data graph, so an unchanged candidate
+        // count is a fixpoint only if contraction dropped no data vertex; from round 2 on, the graph
+        // is induced on the candidates, so unchanged candidates mean an unchanged graph.
+        const bool graph_unchanged =
+            iter > 1 || !use_subgraph ||
+            candidate_subgraph.original_node_ids.size() == data_graph.original_node_ids.size();
+        if ((run_orbit_this_round || !enable_orbit_filter) && curr_count == prev_count && graph_unchanged) {
             converged = true;
             if (print_stats && max_iterations != 1) {
                 std::cout << "\nFiltering converged after " << iter << " iterations." << std::endl;
