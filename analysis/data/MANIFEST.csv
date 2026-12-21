@@ -8,7 +8,6 @@ labelled_filter_no_orbit.csv,copied,imsm-analysis/csv/filter_efficacy_no_orbit_r
 unlabelled_filter_singlepass.csv,copied,mccreesh-analysis/csv/filter_efficacy_results.csv,2880
 unlabelled_filter_fixpoint.csv,copied,mccreesh-analysis/csv/filter_efficacy_fixpoint_results.csv,1440
 unlabelled_filter_fixpoint_rounds.csv,copied,mccreesh-analysis/csv/filter_efficacy_fixpoint_rounds.csv,3930
-unlabelled_filter_no_orbit.csv,copied,mccreesh-analysis/csv/filter_efficacy_no_orbit_results.csv,480
 labelled_iterorbit_e2e.csv,copied,SOTA/_orbitex_accelerated_sweep_results.csv,800
 labelled_sota_runs.csv,copied,SOTA/_sota_sweep_results.csv,3200
 labelled_e2e_per_pattern.csv,copied,SOTA/_orbitex_vs_sota_per_pattern.csv,800
@@ -25,6 +24,7 @@ search_graph.csv,copied,results/search_full_graph_20261219/paired.csv,2560
 accel_ablation.csv,copied,imsm-analysis/csv/accel_ablation.csv,70
 single_pass_e2e.csv,copied,imsm-analysis/csv/orbitsi_mode_e2e.csv,980
 accel_ablation_instances.csv,copied,imsm-analysis/logs/accel_ablation/instances.csv,70
+unlabelled_filter_no_orbit.csv,parsed,unlabelled_filter_no_orbit,480
 iterorbit_runs.csv,parsed,iterorbit_runs,5740
 orbitsi_published_runs.csv,parsed,orbitsi_published_runs,2560
 glasgow_count.csv,parsed,glasgow_count,480

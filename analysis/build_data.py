@@ -20,6 +20,8 @@ Two kinds of input:
            glasgow_count.csv            the Glasgow solver's counting runs on the unlabelled benchmark
            index_build_logs.csv         the index-build and OrbitSI load-split measurements
            labelled_graphs.csv          size and labels of the eight labelled data graphs
+           unlabelled_filter_no_orbit.csv  the unlabelled orbit-free fixpoint sweep's CSV, with the 47 pairs
+                                        rerun after the round-1 stopping fix patched in
 
 data/MANIFEST.csv lists every file with its source and row count.
 """
@@ -57,7 +59,6 @@ COPIED = {
     "unlabelled_filter_singlepass.csv": "mccreesh-analysis/csv/filter_efficacy_results.csv",
     "unlabelled_filter_fixpoint.csv": "mccreesh-analysis/csv/filter_efficacy_fixpoint_results.csv",
     "unlabelled_filter_fixpoint_rounds.csv": "mccreesh-analysis/csv/filter_efficacy_fixpoint_rounds.csv",
-    "unlabelled_filter_no_orbit.csv": "mccreesh-analysis/csv/filter_efficacy_no_orbit_results.csv",
     "labelled_iterorbit_e2e.csv": "SOTA/_orbitex_accelerated_sweep_results.csv",
     "labelled_sota_runs.csv": "SOTA/_sota_sweep_results.csv",
     "labelled_e2e_per_pattern.csv": "SOTA/_orbitex_vs_sota_per_pattern.csv",
@@ -267,7 +268,52 @@ def labelled_graphs():
     return pd.DataFrame(rows)
 
 
+FIXPOINT_CHECK = "results/fixpoint_check_20261220"
+
+
+def unlabelled_filter_no_orbit():
+    """The unlabelled orbit-free fixpoint sweep, with the round-1 stopping fix applied.
+
+    The sweep's binary stopped after round 1 whenever round 1 removed no candidate, although contracting the data
+    graph to the candidates could let NLF and arc consistency remove more (fixed in FilterEngine::run). The 47 pairs
+    for which that could matter were rerun (FIXPOINT_CHECK, run_no_orbit.sbatch: the sweep's binary reproduces every
+    one; the fixed binary with --single-induction, as the sweep ran). Their outcome, rounds and candidates come from
+    the fixed run, parsed as parse_no_orbit_logs.py does; their times are the sweep's, scaled by the fixed run's total
+    filtering time over the unfixed one's (both from the same job), so they stay comparable with the other pairs."""
+    sys.path.insert(0, os.path.join(ROOT, "mccreesh-analysis", "scripts"))
+    from filter_log_common import outcome, stats_blocks, total_ms
+
+    d = pd.read_csv(os.path.join(ROOT, "mccreesh-analysis/csv/filter_efficacy_no_orbit_results.csv"))
+    rerun = pd.read_csv(os.path.join(ROOT, FIXPOINT_CHECK, "instances_no_orbit.csv"))
+    logs = os.path.join(ROOT, FIXPOINT_CHECK, "logs")
+    for r in rerun.itertuples():
+        i = d.index[(d.dataset == r.dataset) & (d.pattern_name == r.instance)]
+        assert len(i) == 1, (r.dataset, r.instance)
+        i = i[0]
+        name = f"g{r.graphlet_size}/{r.dataset}_{r.instance}.out"
+        fixed, unfixed = read(os.path.join(logs, "after_single_no", name)), read(os.path.join(logs, "before_single_no", name))
+        oc, stage, rnd = outcome(fixed)
+        sj = stats_blocks(fixed, "Semi-Join")
+        conv = re.search(r"Filtering converged after (\d+) iterations", fixed)
+        final = sj[-1][0]
+        round3 = sj[min(2, len(sj) - 1)][0]
+        if oc == "refuted":
+            final = 0.0
+            if rnd <= 3:
+                round3 = 0.0
+        scale = total_ms(fixed) / total_ms(unfixed)
+        for col in ("nlf_ms_total", "semijoin_ms_total", "total_filter_ms"):
+            d.loc[i, col] = d.loc[i, col] * scale
+        d.loc[i, ["outcome", "refuted_stage", "refuted_round", "n_rounds", "avg_cand_final", "avg_cand_after_round3"]] = [
+            oc, stage, rnd, int(conv.group(1)) if conv else rnd, final, round3]
+    base = d["avg_cand_after_semijoin_baseline"]
+    d["reduction_vs_semijoin"] = 1 - d["avg_cand_final"] / base
+    d["reduction_vs_semijoin_round3"] = 1 - d["avg_cand_after_round3"] / base
+    return d
+
+
 PARSED = {
+    "unlabelled_filter_no_orbit.csv": unlabelled_filter_no_orbit,
     "iterorbit_runs.csv": iterorbit_runs,
     "orbitsi_published_runs.csv": orbitsi_published_runs,
     "glasgow_count.csv": glasgow_count,
