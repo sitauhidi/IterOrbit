@@ -96,7 +96,7 @@ TOOLS = ["IterOrbit", "RM", "DP-iso", "VEQ", "CaLiG"]
 TOOL_COLOR = {"IterOrbit": S[1], "RM": S[0], "VEQ": S[2], "DP-iso": S[3], "CaLiG": S[4], "OrbitSI": S[5], "GraphQL": "#1f78b4"}
 TOOL_MARKER = {"IterOrbit": "D", "RM": "s", "CaLiG": "^", "VEQ": "o", "DP-iso": "v", "OrbitSI": "P", "GraphQL": "p"}
 PLOT_TOOLS = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
-SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL"}
+SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL", "Pilos": "PL"}
 MODES = ["Baseline", "OrbitSI", "IterOrbit"]
 MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$ ($\approx$ OSI)",
               "IterOrbit": r"$T_{\max}=0$ (IO, to fixpoint)"}
@@ -449,7 +449,8 @@ def phase_time(d):
 def with_index(d, bench, charge=None):
     """d (a phase frame of one benchmark) with an "index" column (ms): the build time of the indexes the
     tool's filter reads on that instance's data graph; for IterOrbit its label index where the run built one
-    (label_index, the enumeration sweep), else 0 (its filter counts labels itself); GuP's own index_ms.
+    (label_index, the enumeration sweep), else 0 (its filter counts labels itself); GuP's and Pilos's own index_ms
+    (Pilos: each run built its own eigenvalue index, pilos_runs.csv).
     Under INDEX_CHARGE "amortised" each build is divided by the number of instances on that data graph that
     every system in d completed (on a labelled graph, the panels' n); "index_full" keeps the whole build.
     `charge` overrides INDEX_CHARGE (the end-to-end figures charge "per query")."""
@@ -466,7 +467,7 @@ def with_index(d, bench, charge=None):
     io = np.array([ix.at[g, "iterorbit_used_ms"] for g in graph])
     io = np.where(d.label_index.fillna(False).astype(bool), io, 0.0) if "label_index" in d else np.zeros(len(d))
     gup = d.index_ms.to_numpy() if "index_ms" in d else np.full(len(d), np.nan)
-    full = np.select([d.tool == "IterOrbit", d.tool == "GuP"], [io, gup], used)
+    full = np.select([d.tool == "IterOrbit", d.tool.isin(["GuP", PILOS])], [io, gup], used)
     share = 1.0
     if (charge or INDEX_CHARGE) == "amortised":
         # each data graph's indexes built once, for the instances on that graph that every system in d
@@ -615,6 +616,40 @@ def graphql_filter(bench):
     return pd.DataFrame({"dataset": g.dataset, "pattern_name": g.pattern_name, "status": g.status,
                          "cost_ms": g.filter_ms, "cand": g.avg_candidates,
                          "refuted": g.refuted.astype("boolean").fillna(False).astype(bool)})
+
+
+ENUM_LIMIT = 100000    # the enumeration sweep's embedding limit
+PILOS = "Pilos"
+INCLUDE_PILOS = True   # Pilos (ICDE 2025) as a ninth system in the enumeration analyses; False: the paper's eight
+
+
+def pilos_phases(bench):
+    """Pilos's completed enumeration runs in the frame of enum_e2e.csv, or None until every instance of the benchmark
+    has a final status. Pilos prints only preprocessing (filter, table build and order) and enumeration, so its
+    preprocessing is the frame's filter and its order is 0; index_ms is its run's own eigenvalue-index build."""
+    g = csv("pilos_runs.csv")
+    g = g[g.bench == bench]
+    final = g[g.status.isin(["COMPLETED", "TIMEOUT", "ERROR"])]
+    if final[["dataset", "pattern_name"]].drop_duplicates().shape[0] < len(instance_keys(bench)):
+        return None
+    g = g[g.status == "COMPLETED"]
+    return pd.DataFrame({"bench": bench, "tool": PILOS, "dataset": g.dataset, "pattern_name": g.pattern_name,
+                         "status": "COMPLETED", "limit": ENUM_LIMIT, "read": np.nan, "filter": g.preprocessing_ms,
+                         "order": 0.0, "symmetry": 0.0, "enumerate": g.enumerate_ms, "count": g["count"].astype(float),
+                         "limit_reached": g["count"] >= ENUM_LIMIT, "label_index": False, "index_ms": g.index_ms})
+
+
+def enum_extra(bench, datasets, graphql=True):
+    """The enumeration runs not in enum_e2e.csv, completed only, on the given datasets: GraphQL's (with graphql) and,
+    with INCLUDE_PILOS, Pilos's; each once its sweep on the benchmark is complete."""
+    frames = [graphql_phases(bench, "enum") if graphql else None, pilos_phases(bench) if INCLUDE_PILOS else None]
+    frames = [f[f.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED") for f in frames if f is not None]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def enum_systems(base):
+    """base plus Pilos with INCLUDE_PILOS."""
+    return base + ([PILOS] if INCLUDE_PILOS else [])
 
 
 # ---- tool order in the figures ------------------------------------------------------------------------
@@ -1992,13 +2027,15 @@ fig_sota_filter_column()
 
 # %%
 SEVEN = SIX + ["GuP"]
-ENUM_LIMIT = 100000
 
 
 def enum_section():
     """Count checks against the counting runs; per benchmark, completed, fastest and IterOrbit's speed-up over
-    each system, next to the same numbers when counting; per dataset, the speed-ups."""
+    each system, next to the same numbers when counting; per dataset, the speed-ups. With INCLUDE_PILOS, Pilos too."""
     e = csv("enum_e2e.csv")
+    e = pd.concat([e] + [enum_extra(b, IMSM_ALL if b == "imsm" else MCC, graphql=False) for b in ("imsm", "mccreesh")],
+                  ignore_index=True)
+    systems = enum_systems(SEVEN)
     ref_l = csv("labelled_e2e_per_pattern.csv")[["dataset", "pattern_name", "ox_emb"]]
     ref_m = csv("unlabelled_e2e_results.csv")
     ref_m = ref_m[ref_m.tool == "OrbitEX"][["dataset", "pattern_name", "count"]].rename(columns={"count": "ox_emb"})
@@ -2031,9 +2068,9 @@ def enum_section():
         x = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)].copy()
         x = with_index(x, bench)
         x["t"] = phase_time(x)
-        t = x.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t", aggfunc="first").reindex(columns=SEVEN)
+        t = x.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t", aggfunc="first").reindex(columns=systems)
         _, tc = e2e_times(bench, datasets)
-        tc = tc.reindex(columns=SEVEN)
+        tc = tc.reindex(columns=systems)
         print(f"\n==== {BENCH[bench]}: enumeration (10^5, tab:enum) vs counting (tab:count)")
         keys = t.index.union(tc.index)
         t, tc = t.reindex(keys), tc.reindex(keys)
@@ -2041,13 +2078,16 @@ def enum_section():
         fe6 = t[SIX].eq(t[SIX].min(axis=1), axis=0).sum()
         fc = tc.eq(tc.min(axis=1), axis=0).sum()
         print(f"  fastest of the six without GuP: " + ", ".join(f"{q} {int(fe6[q])}" for q in SIX))
-        for s in SEVEN:
+        for s in systems:
             line = f"  {s:10s} done {int(t[s].notna().sum()):3d} (count {int(tc[s].notna().sum()):3d})  fastest {int(fe[s]):3d} (count {int(fc[s]):3d})"
             if s != "IterOrbit":
                 ge, ne = speedup(t, s)
                 gc, nc = speedup(tc, s)
                 line += f"  IO speed-up {ge:.2f}x on {ne} (count {gc:.2f}x on {nc})"
             print(line)
+        p = x[x.tool == PILOS]
+        if len(p):
+            print(f"  Pilos: index build median {p['index'].median():.1f} ms, {100 * (p['index'] / p.t).median():.0f}% of its time")
         g = x[x.tool == "GuP"]
         if len(g):
             gi = x[x.tool.isin(["GuP", "IterOrbit"])].assign(t=lambda f: np.where(f.tool == "GuP", (f.t - f["index"]).clip(lower=TIME_FLOOR_MS), f.t))
@@ -2060,7 +2100,7 @@ def enum_section():
         print("  per dataset, IO speed-up over each (enumeration | counting):")
         for ds in datasets:
             te, tcc = t.loc[ds], tc.loc[ds]
-            print(f"    {LABEL[ds]:10s} " + "  ".join(f"{SHORT.get(s, s)} {speedup(te, s)[0]:.2f}|{speedup(tcc, s)[0]:.2f}" for s in SEVEN[1:])
+            print(f"    {LABEL[ds]:10s} " + "  ".join(f"{SHORT.get(s, s)} {speedup(te, s)[0]:.2f}|{speedup(tcc, s)[0]:.2f}" for s in systems[1:])
                   + f"  | fastest IO {int(te.eq(te.min(axis=1), axis=0).sum()['IterOrbit'])}/{int(tcc.eq(tcc.min(axis=1), axis=0).sum()['IterOrbit'])}")
 
 
@@ -2086,14 +2126,12 @@ def enum_label_index_runs(bench):
 
 
 def enum_shared_index():
-    systems = SEVEN + [GRAPHQL]
+    systems = enum_systems(SEVEN + [GRAPHQL])
     e = csv("enum_e2e.csv")
     out = {}
     for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
         base = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)]
-        gq = graphql_phases(bench, "enum")
-        if gq is not None:
-            base = pd.concat([base, gq[gq.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED")], ignore_index=True)
+        base = pd.concat([base, enum_extra(bench, datasets)], ignore_index=True)
         li = enum_label_index_runs(bench)
         variants = (("label index off (paper)", base),
                     ("label index on", pd.concat([base[base.tool != "IterOrbit"], li[li.dataset.isin(datasets)]],
@@ -2132,15 +2170,13 @@ enum_shared_index();
 
 # %%
 def enum_breakdown():
-    systems = SEVEN + [GRAPHQL]
+    systems = enum_systems(SEVEN + [GRAPHQL])
     e = csv("enum_e2e.csv")
     floor = lambda v: v.clip(lower=TIME_FLOOR_MS)
     out = {}
     for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
         x = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)]
-        gq = graphql_phases(bench, "enum")
-        if gq is not None:
-            x = pd.concat([x, gq[gq.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED")], ignore_index=True)
+        x = pd.concat([x, enum_extra(bench, datasets)], ignore_index=True)
         frames = {}
         for charge in ("per query", "amortised"):
             y = with_index(x, bench, charge=charge)
@@ -2163,7 +2199,7 @@ def enum_breakdown():
         for charge, y in frames.items():
             pre = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="pre", aggfunc="first")
             srch = y.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="enumerate", aggfunc="first")
-            for s in ("RM", "DP-iso", "GuP", "OrbitSI"):
+            for s in enum_systems(["RM", "DP-iso", "GuP", "OrbitSI"]):
                 k = pre[s].notna() & pre["IterOrbit"].notna()
                 print(f"    {charge:9s} {SHORT.get(s, s):4s} n={int(k.sum()):3d}  IterOrbit's preprocessing / theirs "
                       f"{gmean(floor(pre['IterOrbit'][k]) / floor(pre[s][k])):5.2f}x, their search / IterOrbit's "
@@ -2299,16 +2335,14 @@ def size_density(mode="count"):
                 f"{SHORT.get(s, s)} {g:5.2f}x({n})" for s in systems[1:] for g, n in [speedup(tt, s)])
             print(line)
 
-    systems = SIX if mode == "count" else SEVEN + [GRAPHQL]
+    systems = SIX if mode == "count" else enum_systems(SEVEN + [GRAPHQL])
     for bench, datasets in (("imsm", IMSM_ALL), ("mccreesh", MCC)):
         if mode == "count":
             _, t = e2e_times(bench, datasets)
             t = t.reindex(columns=systems).dropna(how="all")
         else:
             x = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)].copy()
-            gq = graphql_phases(bench, "enum")
-            if gq is not None:
-                x = pd.concat([x, gq[gq.dataset.isin(datasets)].assign(bench=bench, status="COMPLETED")], ignore_index=True)
+            x = pd.concat([x, enum_extra(bench, datasets)], ignore_index=True)
             x = with_index(x, bench, charge=E2E_INDEX_CHARGE)
             x["t"] = phase_time(x)
             t = x.pivot_table(index=["dataset", "pattern_name"], columns="tool", values="t", aggfunc="first").reindex(columns=systems)

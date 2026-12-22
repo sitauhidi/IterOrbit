@@ -18,6 +18,8 @@ Two kinds of input:
            orbitsi_published_runs.csv   the OrbitSI package's published configuration, end to end and
                                         filter only, one row per run with its stage timers
            glasgow_count.csv            the Glasgow solver's counting runs on the unlabelled benchmark
+           graphql_runs.csv             GraphQL's counting, enumeration and filter-only runs
+           pilos_runs.csv               Pilos's enumeration runs, each with its own index build
            index_build_logs.csv         the index-build and OrbitSI load-split measurements
            labelled_graphs.csv          size and labels of the eight labelled data graphs
            unlabelled_filter_no_orbit.csv  the unlabelled orbit-free fixpoint sweep's CSV, with the 47 pairs
@@ -228,6 +230,44 @@ def graphql_runs():
     return pd.DataFrame(rows)
 
 
+PILOS_LOGS = [  # (bench, log glob): Pilos (ICDE 2025), enumeration only, SOTA/_baseline_test_scripts/pilos_enum_array.sbatch
+    ("imsm", "imsm-analysis/logs/enum_e2e_20261018/pilos/pilos_*_[0-9]*.out"),
+    ("mccreesh", "mccreesh-analysis/logs/enum_e2e_20261018/pilos/pilos_*_[0-9]*.out"),
+]
+
+
+def pilos_runs():
+    """Pilos's enumeration runs (-filter PL -alpha 100 -beta 0, up to 10^5 embeddings, one thread). Each run first built
+    its own data graph's eigenvalue index (-filter EC): index_ms is that build's own timer (the eigenvalue computation,
+    graph loading and writing the index left out), index_wall_ms the whole index process. Pilos prints only its
+    preprocessing (filter, table build and order, after reading the graph and the index) and enumeration times, in
+    seconds, recorded here in ms. Labelled pattern names get ".graph", as in enum_e2e.csv. A run still in progress has
+    no STATUS line and is recorded as MISSING."""
+    rows = []
+    for bench, pattern in PILOS_LOGS:
+        for p in sorted(glob.glob(os.path.join(ROOT, pattern))):
+            t = read(p)
+            job, task = job_task(p)
+            m = re.search(r"^Matches: (\d+) .*?Total time (\S+) enumeration time: (\S+) preprocessing time: (\S+) "
+                          r"candidate_sum: (\d+)", t, re.M)
+            name = num(r"^\s*Pattern:\s+(\S+)", t, str)
+            status = num(r"^STATUS: (.*)$", t, str) or "MISSING"
+            rows.append({"bench": bench, "job": job, "task": task, "file": os.path.basename(p),
+                         "dataset": num(r"^\s*Dataset:\s+(\S+)", t, str),
+                         "pattern_name": name + ".graph" if bench == "imsm" and name else name,
+                         "status": status.split(" (")[0], "exit_detail": status.split(" (")[1].rstrip(")") if " (" in status else "",
+                         "elapsed_ms": num(r"^ELAPSED_MS: (\d+)", t),
+                         "index_status": num(r"^INDEX_STATUS: (\w+)", t, str),
+                         "index_ms": num(r"^Eigenvalue calculation time for \d+is : (\d+)", t),
+                         "index_wall_ms": num(r"^INDEX_MS: (\d+)", t), "index_bytes": num(r"^INDEX_BYTES: (\d+)", t),
+                         "count": m.group(1) if m else None,
+                         "total_ms": float(m.group(2)) * 1e3 if m else None,
+                         "preprocessing_ms": float(m.group(4)) * 1e3 if m else None,
+                         "enumerate_ms": float(m.group(3)) * 1e3 if m else None,
+                         "candidates": int(m.group(5)) if m else None})
+    return pd.DataFrame(rows)
+
+
 def glasgow_count():
     rows = []
     for p in sorted(glob.glob(os.path.join(ROOT, "mccreesh-analysis", "logs", "glasgow_count", "*.txt"))):
@@ -318,6 +358,7 @@ PARSED = {
     "orbitsi_published_runs.csv": orbitsi_published_runs,
     "glasgow_count.csv": glasgow_count,
     "graphql_runs.csv": graphql_runs,
+    "pilos_runs.csv": pilos_runs,
     "index_build_logs.csv": index_build_logs,
     "labelled_graphs.csv": labelled_graphs,
 }
