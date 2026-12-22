@@ -20,6 +20,7 @@ Two kinds of input:
            glasgow_count.csv            the Glasgow solver's counting runs on the unlabelled benchmark
            graphql_runs.csv             GraphQL's counting, enumeration and filter-only runs
            pilos_runs.csv               Pilos's enumeration runs, each with its own index build
+           pilos_mem.csv                Pilos's peak memory on the 38 instances of enum_mem_all8.csv
            index_build_logs.csv         the index-build and OrbitSI load-split measurements
            labelled_graphs.csv          size and labels of the eight labelled data graphs
            unlabelled_filter_no_orbit.csv  the unlabelled orbit-free fixpoint sweep's CSV, with the 47 pairs
@@ -268,6 +269,36 @@ def pilos_runs():
     return pd.DataFrame(rows)
 
 
+PILOS_MEM_LOGS = [  # (bench, log glob): pilos_enum_array.sbatch MEASURE_MEM=1, SOTA/_baseline_test_scripts/submit_pilos_mem.sh
+    ("imsm", "imsm-analysis/logs/enum_mem_20261219/pilos/pilos_*_[0-9]*.out"),
+    ("mccreesh", "mccreesh-analysis/logs/enum_mem_20261219/pilos/pilos_*_[0-9]*.out"),
+]
+
+
+def pilos_mem():
+    """Pilos's peak resident memory (GNU time, graph loading included) on the memory sample's instances, the
+    enumeration sweep's settings. Its index build and its query are separate processes: index_mb and query_mb are
+    each one's peak, peak_mb the larger (the other systems build their indexes in the process they are measured in).
+    Pattern names are as in enum_mem_all8.csv (the instance list's)."""
+    rows = []
+    for bench, pattern in PILOS_MEM_LOGS:
+        for p in sorted(glob.glob(os.path.join(ROOT, pattern))):
+            t = read(p)
+            job, task = job_task(p)
+            index_kb, query_kb = num(r"^INDEX_MAXRSS_KB: (\d+)", t), num(r"^MAXRSS_KB: (\d+)", t)
+            mb = [float(k) / 1024 for k in (index_kb, query_kb) if k is not None]
+            status = num(r"^STATUS: (.*)$", t, str) or "MISSING"
+            rows.append({"bench": bench, "tool": "Pilos", "job": job, "task": task, "file": os.path.basename(p),
+                         "dataset": num(r"^\s*Dataset:\s+(\S+)", t, str),
+                         "pattern_name": num(r"^\s*Pattern:\s+(\S+)", t, str),
+                         "status": status.split(" (")[0], "index_status": num(r"^INDEX_STATUS: (\w+)", t, str),
+                         "index_mb": float(index_kb) / 1024 if index_kb is not None else None,
+                         "query_mb": float(query_kb) / 1024 if query_kb is not None else None,
+                         "peak_mb": max(mb) if mb else None,
+                         "count": num(r"^Matches: (\d+)", t)})
+    return pd.DataFrame(rows)
+
+
 def glasgow_count():
     rows = []
     for p in sorted(glob.glob(os.path.join(ROOT, "mccreesh-analysis", "logs", "glasgow_count", "*.txt"))):
@@ -359,6 +390,7 @@ PARSED = {
     "glasgow_count.csv": glasgow_count,
     "graphql_runs.csv": graphql_runs,
     "pilos_runs.csv": pilos_runs,
+    "pilos_mem.csv": pilos_mem,
     "index_build_logs.csv": index_build_logs,
     "labelled_graphs.csv": labelled_graphs,
 }

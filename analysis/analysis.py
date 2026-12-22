@@ -1039,7 +1039,7 @@ def fig_refutation():
     setup(7.2)
     FAMILIES = ["LV", "images-CVIU11", "meshes-CVIU11"]
     OTHERS = ["OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
-    OTHER_HATCH = {"OrbitSI": "..", "RM": "//", "DP-iso": "\\\\", "VEQ": "--", "CaLiG": "||", GRAPHQL: "O"}
+    OTHER_HATCH = {"OrbitSI": "..", "RM": "//", "DP-iso": "\\\\", "VEQ": "--", "CaLiG": "||", GRAPHQL: "O", PILOS: "**"}
     gqf = graphql_filter("mccreesh")
     d = mcc_filtering()
     gt = csv("unlabelled_glasgow_ground_truth.csv", dtype={"glasgow_status": str})
@@ -1057,6 +1057,15 @@ def fig_refutation():
         print(f"GraphQL filter finished {int((gqf.status == 'COMPLETED').sum())}/480 pairs")
         other_ref = pd.concat([other_ref, gqf[gqf.refuted].assign(tool=GRAPHQL)[["tool", "dataset", "pattern_name"]]],
                               ignore_index=True)
+    # Pilos has no filter-only mode: its enumeration runs print the candidates left after filtering (candidate_sum).
+    # Its filter prunes to a fixpoint and an empty set empties its neighbours' sets, so on these connected patterns a
+    # refuted pair ends with 0 candidates in total. Shown once its sweep is complete (pilos_phases).
+    plf = None
+    if INCLUDE_PILOS and pilos_phases("mccreesh") is not None:
+        plf = csv("pilos_runs.csv")
+        plf = plf[(plf.bench == "mccreesh") & (plf.status == "COMPLETED") & (plf.candidates == 0)]
+        print(f"Pilos refutes {len(plf)} pairs (completed runs with 0 candidates)")
+        other_ref = pd.concat([other_ref, plf.assign(tool=PILOS)[["tool", "dataset", "pattern_name"]]], ignore_index=True)
     bad = [k for k in zip(other_ref.tool, other_ref.dataset, other_ref.pattern_name) if k[1:] not in unsat_keys]
     assert not bad, f"refuted pairs that are satisfiable: {bad[:5]}"
 
@@ -1068,9 +1077,10 @@ def fig_refutation():
     gl = unsat[unsat.glasgow_nodes == 0].assign(tool="Glasgow")
     other_ref = pd.concat([other_ref, gl[["tool", "dataset", "pattern_name"]]], ignore_index=True)
     systems = [t for t in plot_tool_order() if t in OTHERS]
-    systems = systems[:-1] + ([GRAPHQL] if gqf is not None else []) + ["Glasgow", "OrbitSI", "IterOrbit"]   # OrbitSI, IterOrbit last
+    systems = (systems[:-1] + ([GRAPHQL] if gqf is not None else []) + ([PILOS] if plf is not None else [])
+               + ["Glasgow", "OrbitSI", "IterOrbit"])   # OrbitSI, IterOrbit last
     hatch = {**OTHER_HATCH, "IterOrbit": "xx", "Glasgow": "++"}
-    color = {**TOOL_COLOR, "Glasgow": S[7]}
+    color = {**TOOL_COLOR, "Glasgow": S[7], PILOS: "white"}   # white: the tables' light grey is too close to Glasgow's
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.0), sharey=True)
     xs = np.arange(len(systems))
     for ax, fam in zip(axes, FAMILIES):
@@ -1270,8 +1280,9 @@ count_table();
 CACTUS_D = sns.color_palette("Dark2")
 CACTUS_COLOR = {"IterOrbit": CACTUS_D[1], "RM": CACTUS_D[0], "VEQ": CACTUS_D[2], "DP-iso": CACTUS_D[3], "CaLiG": CACTUS_D[4],
                 "OrbitSI": CACTUS_D[5], "Glasgow": CACTUS_D[7], "GuP": CACTUS_D[6],
-                "GraphQL": "#1f78b4"}   # all eight Dark2 colours are taken: ColorBrewer's dark blue (Dark2 has no blue)
-CACTUS_MARKER = {**TOOL_MARKER, "Glasgow": "X", "GuP": "h"}
+                "GraphQL": "#1f78b4",   # all eight Dark2 colours are taken: ColorBrewer's dark blue (Dark2 has no blue)
+                "Pilos": "#000000"}     # black: only in the enumeration cactus, where Glasgow's grey never appears
+CACTUS_MARKER = {**TOOL_MARKER, "Glasgow": "X", "GuP": "h", "Pilos": "*"}
 
 
 def place_by_gmean(order, tool, t):
@@ -1287,7 +1298,7 @@ CACTUS_DEFAULT_WIDTH = 1.5
 # IterOrbit solid; every other system thinner, with its own dash pattern
 CACTUS_LINE_STYLE = {"IterOrbit": "solid", "RM": (0, (6, 2)), "DP-iso": (0, (2, 1.5)), "VEQ": (0, (6, 2, 1.5, 2)),
                      "CaLiG": (0, (3, 1.5)), "OrbitSI": (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), "Glasgow": (0, (1, 1)),
-                     "GuP": (0, (9, 2)), "GraphQL": (0, (4, 1.5, 1, 1.5))}
+                     "GuP": (0, (9, 2)), "GraphQL": (0, (4, 1.5, 1, 1.5)), "Pilos": (0, (8, 1.5, 1, 1.5, 1, 1.5))}
 CACTUS_N_MARKERS = 8
 
 
@@ -1439,6 +1450,8 @@ def fig_e2e_phases(enum=False):
         enum_data = enum_data[enum_data.status == "COMPLETED"]
     sweep = "enum" if enum else "count"
     gql = {b: graphql_phases(b, sweep) for b in ("imsm", "mccreesh")}
+    # Pilos (enumeration only): its preprocessing timer (filter, table build and order) is drawn as Filter
+    pil = {b: pilos_phases(b) if enum and INCLUDE_PILOS else None for b in ("imsm", "mccreesh")}
 
     def load(bench):
         if enum:
@@ -1446,8 +1459,9 @@ def fig_e2e_phases(enum=False):
         else:
             loader = (lambda: imsm_phases(PLOT_IMSM)) if bench == "imsm" else mcc_phases
             d = pd.concat([loader(), orbitsi_phases(bench)], ignore_index=True)
-        if gql[bench] is not None:
-            d = pd.concat([d, gql[bench]], ignore_index=True)
+        for extra in (gql[bench], pil[bench]):
+            if extra is not None:
+                d = pd.concat([d, extra], ignore_index=True)
         return with_index(d, bench, charge=E2E_INDEX_CHARGE)
 
     def universe(bench):
@@ -1477,6 +1491,8 @@ def fig_e2e_phases(enum=False):
             order = order[:i] + [GUP] + order[i:]
         if gql[bench] is not None:
             order = insert(order, GRAPHQL, bench)
+        if pil[bench] is not None:
+            order = insert(order, PILOS, bench)
         return order
 
     def summarise(d, keys, ds, tools):
@@ -2268,12 +2284,19 @@ search_graph();
 # `select_enum_mem_instances_all8.py`: per labelled graph and unlabelled family, among the instances all eight complete,
 # the largest pattern, the slowest and the median one (GuP only takes the unlabelled patterns of at most 256 vertices).
 # Geo.: geometric mean; xIO: geometric mean of the system's peak / IterOrbit's on the same instance; Max: largest peak.
+# With INCLUDE_PILOS, Pilos as a ninth system on the same sample (`pilos_mem.csv`): its index build and query are
+# separate processes, and its peak is the larger of the two.
 
 # %%
 def memory_table():
     m = csv("enum_mem_all8.csv")
+    if INCLUDE_PILOS:   # its peak: the larger of its index build's and its query's (separate processes)
+        pm = csv("pilos_mem.csv")
+        print(f"Pilos: {int((pm.status == 'COMPLETED').sum())}/{len(pm)} completed; the index build is the larger peak on "
+              f"{int((pm.index_mb > pm.query_mb).sum())}")
+        m = pd.concat([m, pm[m.columns.intersection(pm.columns)]], ignore_index=True)
     m = m[m.status == "COMPLETED"]
-    order = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG", GRAPHQL, "GuP"]
+    order = enum_systems(["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG", GRAPHQL, "GuP"])
     out = {}
     for bench in ("imsm", "mccreesh"):
         p = m[m.bench == bench].pivot_table(index=["dataset", "pattern_name"], columns="tool", values="peak_mb", aggfunc="first")
@@ -2385,6 +2408,9 @@ def fig_enum_cactus():
     if all(g is not None for g in gq):
         e = pd.concat([e] + [g.assign(bench=b, status="COMPLETED") for g, b in zip(gq, ("imsm", "mccreesh"))],
                       ignore_index=True)
+    pl = [pilos_phases(b) for b in ("imsm", "mccreesh")] if INCLUDE_PILOS else [None]
+    if all(p is not None for p in pl):
+        e = pd.concat([e] + pl, ignore_index=True)
 
     def legend_order():
         order = plot_tool_order()
@@ -2396,9 +2422,10 @@ def fig_enum_cactus():
         i = min(next((k for k, c in enumerate(order) if g[c] < g[GUP]), len(order)), len(order) - 2)
         print(f"legend: GuP placed by {len(t)} instances all seven completed: " + ", ".join(f"{c} {g[c]:.3g}" for c in t.columns))
         order = order[:i] + [GUP] + order[i:]
-        if GRAPHQL in set(x.tool):
-            order = place_by_gmean(order, GRAPHQL, x.pivot_table(index=["bench", "dataset", "pattern_name"], columns="tool",
-                                                                  values="t", aggfunc="first"))
+        for extra in (GRAPHQL, PILOS):
+            if extra in set(x.tool):
+                order = place_by_gmean(order, extra, x.pivot_table(index=["bench", "dataset", "pattern_name"], columns="tool",
+                                                                    values="t", aggfunc="first"))
         return order
 
     order = legend_order()

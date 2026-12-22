@@ -30,5 +30,6 @@ orbitsi_published_runs.csv,parsed,orbitsi_published_runs,2560
 glasgow_count.csv,parsed,glasgow_count,480
 graphql_runs.csv,parsed,graphql_runs,3840
 pilos_runs.csv,parsed,pilos_runs,1280
+pilos_mem.csv,parsed,pilos_mem,38
 index_build_logs.csv,parsed,index_build_logs,2448
 labelled_graphs.csv,parsed,labelled_graphs,8
