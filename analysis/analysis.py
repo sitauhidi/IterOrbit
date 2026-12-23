@@ -2071,7 +2071,7 @@ def fig_sota_filter_column():
         cs = [c for c, _ in ine_pts[r]]
         if cs and max(cs) > 1.5 * clims[r][1]:
             clip_at[r] = clims[r][1] * 1.5
-            clims[r][1] = clip_at[r] * 1.6   # room at the right for the clipped markers' values
+            clims[r][1] = clip_at[r] * 2.0   # room at the right for the clipped markers' values
         elif cs:
             clims[r] = [min(clims[r][0], min(cs)), max(clims[r][1], max(cs))]
     for r in range(2):
@@ -2080,8 +2080,10 @@ def fig_sota_filter_column():
         for c, y in ine_pts[r]:
             if clip_at[r] is not None and c > clip_at[r]:
                 axes[r][0].plot(clip_at[r], y, clip_on=False, **{**kw, "markerfacecolor": COLOR[INE]})
-                axes[r][0].annotate(f"{c:.0f}", (clip_at[r], y), xytext=(12, 0), textcoords="offset points",
-                                    ha="left", va="center", color=COLOR[INE], fontsize=fs(), zorder=5)
+                # digits centred on the marker: baseline lowered by half a digit's height (about 0.68 em in
+                # Computer Modern), not va="center", whose box includes the font's depth below the baseline
+                axes[r][0].annotate(f"{c:.0f}" + r"$\times$", (clip_at[r], y), xytext=(12, -0.34 * fs()), textcoords="offset points",
+                                    ha="left", va="baseline", color=COLOR[INE], fontsize=fs(), zorder=5)
                 print(f"  {['Labelled', 'Unlabelled'][r]} row {y}: INE clipped at {clip_at[r]:.3g} (ratio {c:.3g})")
             else:
                 axes[r][0].plot(c, y, **kw)
