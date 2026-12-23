@@ -28,6 +28,7 @@ unlabelled_filter_no_orbit.csv,parsed,unlabelled_filter_no_orbit,480
 iterorbit_runs.csv,parsed,iterorbit_runs,5740
 orbitsi_published_runs.csv,parsed,orbitsi_published_runs,2560
 glasgow_count.csv,parsed,glasgow_count,480
+glasgow_runs.csv,parsed,glasgow_runs,2080
 graphql_runs.csv,parsed,graphql_runs,3840
 pilos_runs.csv,parsed,pilos_runs,1280
 pilos_mem.csv,parsed,pilos_mem,38

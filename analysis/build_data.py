@@ -18,6 +18,7 @@ Two kinds of input:
            orbitsi_published_runs.csv   the OrbitSI package's published configuration, end to end and
                                         filter only, one row per run with its stage timers
            glasgow_count.csv            the Glasgow solver's counting runs on the unlabelled benchmark
+           glasgow_runs.csv             its enumeration runs (both benchmarks) and labelled counting runs
            graphql_runs.csv             GraphQL's counting, enumeration and filter-only runs
            pilos_runs.csv               Pilos's enumeration runs, each with its own index build
            pilos_mem.csv                Pilos's peak memory on the 38 instances of enum_mem_all8.csv
@@ -348,6 +349,58 @@ def glasgow_count():
     return pd.DataFrame(rows)
 
 
+GLASGOW_LOGS = [  # (bench, sweep, log glob): results/glasgow_labelled_20261223 (run_one.py, run_one_unlabelled.py)
+    ("imsm", "enum", "results/glasgow_labelled_20261223/logs/enum/*/*.txt"),        # --solution-limit 100000
+    ("imsm", "count", "results/glasgow_labelled_20261223/logs/count/*/*.txt"),      # --count-solutions
+    ("mccreesh", "enum", "results/glasgow_labelled_20261223/logs/enum_unlabelled/*/*.txt"),
+]
+GLASGOW_LIMIT = 100000
+
+
+def glasgow_runs():
+    """The Glasgow solver's enumeration runs (both benchmarks) and counting runs (labelled), non-induced, sequential,
+    --timeout 1800; labelled graphs as vertex-labelled LAD (edge labels dropped: the selected patterns have none).
+    status: COMPLETED (decided, or the enumeration reached the 10^5 limit: Glasgow then reports "aborted" with
+    solution_count = 10^5), OOM (killed by SLURM's 120 G limit, exit -9 well before 1800 s: every run on DBLP, EU2005,
+    Patents and YouTube), TIMEOUT (its own timeout, or the runner's guard past it), ERROR (anything else).
+    runtime_ms is Glasgow's own `runtime` (after reading the graphs, whole ms), search_ms its `search_time` (the
+    search alone; runtime - search is its preprocessing: supplemental graphs, domains), count its solution count
+    (0 when unsatisfiable), nodes its search nodes."""
+    rows = []
+    for bench, sweep, pattern in GLASGOW_LOGS:
+        for p in sorted(glob.glob(os.path.join(ROOT, pattern))):
+            kv = {}
+            for line in read(p).splitlines():
+                m = re.match(r"^(\w+) = (.*)$", line)
+                if m and m.group(1) not in kv:
+                    kv[m.group(1)] = m.group(2)
+            code = int(kv.get("exit_code", "1"))
+            st, n = kv.get("status"), kv.get("solution_count")
+            n = int(n) if n not in (None, "") else None
+            if "exit_code" not in kv:
+                status = "MISSING"
+            elif code == 0 and st in ("true", "false"):
+                status = "COMPLETED"
+            elif code == 0 and st == "aborted" and sweep == "enum" and n is not None and n >= GLASGOW_LIMIT:
+                status = "COMPLETED"
+            elif code == -9 and float(kv.get("wall_s", "0")) < 1800:
+                status = "OOM"
+            elif code == -9 or (code == 0 and st == "aborted"):
+                status = "TIMEOUT"
+            else:
+                status = "ERROR"
+            if st == "false":
+                n = 0
+            name = os.path.splitext(os.path.basename(p))[0]
+            rows.append({"bench": bench, "sweep": sweep, "dataset": os.path.basename(os.path.dirname(p)),
+                         "pattern_name": name + (".graph" if bench == "imsm" else ""), "status": status,
+                         "glasgow_status": st, "exit_code": code, "count": n,
+                         "limit_reached": sweep == "enum" and n is not None and n >= GLASGOW_LIMIT,
+                         "runtime_ms": kv.get("runtime"), "search_ms": kv.get("search_time"),
+                         "nodes": kv.get("nodes"), "wall_s": kv.get("wall_s")})
+    return pd.DataFrame(rows)
+
+
 def index_build_logs():
     rows = []
     for p in sorted(glob.glob(os.path.join(ROOT, "imsm-analysis", "logs", "index_build_times", "*.out"))):
@@ -427,6 +480,7 @@ PARSED = {
     "iterorbit_runs.csv": iterorbit_runs,
     "orbitsi_published_runs.csv": orbitsi_published_runs,
     "glasgow_count.csv": glasgow_count,
+    "glasgow_runs.csv": glasgow_runs,
     "graphql_runs.csv": graphql_runs,
     "pilos_runs.csv": pilos_runs,
     "pilos_mem.csv": pilos_mem,

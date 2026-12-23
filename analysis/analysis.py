@@ -451,7 +451,8 @@ def with_index(d, bench, charge=None):
     """d (a phase frame of one benchmark) with an "index" column (ms): the build time of the indexes the
     tool's filter reads on that instance's data graph; for IterOrbit its label index where the run built one
     (label_index, the enumeration sweep), else 0 (its filter counts labels itself); GuP's and Pilos's own index_ms
-    (Pilos: each run built its own eigenvalue index, pilos_runs.csv); 0 for INE, which builds no index.
+    (Pilos: each run built its own eigenvalue index, pilos_runs.csv); 0 for INE and Glasgow, which build no
+    index (Glasgow's preprocessing is inside its runtime, drawn as Filter).
     Under INDEX_CHARGE "amortised" each build is divided by the number of instances on that data graph that
     every system in d completed (on a labelled graph, the panels' n); "index_full" keeps the whole build.
     `charge` overrides INDEX_CHARGE (the end-to-end figures charge "per query")."""
@@ -468,7 +469,7 @@ def with_index(d, bench, charge=None):
     io = np.array([ix.at[g, "iterorbit_used_ms"] for g in graph])
     io = np.where(d.label_index.fillna(False).astype(bool), io, 0.0) if "label_index" in d else np.zeros(len(d))
     gup = d.index_ms.to_numpy() if "index_ms" in d else np.full(len(d), np.nan)
-    full = np.select([d.tool == "IterOrbit", d.tool.isin(["GuP", PILOS]), d.tool == INE], [io, gup, 0.0], used)
+    full = np.select([d.tool == "IterOrbit", d.tool.isin(["GuP", PILOS]), d.tool.isin([INE, GLASGOW])], [io, gup, 0.0], used)
     share = 1.0
     if (charge or INDEX_CHARGE) == "amortised":
         # each data graph's indexes built once, for the instances on that graph that every system in d
@@ -675,6 +676,47 @@ def ine_phases(bench):
                          "status": "COMPLETED", "limit": ENUM_LIMIT, "read": g.read_ms, "filter": g.filter_ms,
                          "order": 0.0, "symmetry": 0.0, "enumerate": g.search_ms.fillna(0), "count": g["count"].astype(float),
                          "limit_reached": g["count"] >= ENUM_LIMIT, "label_index": False, "index_ms": 0.0})
+
+
+GLASGOW = "Glasgow"
+INCLUDE_GLASGOW_ENUM = True   # the Glasgow solver in e2e_phases_enum.pdf and glasgow_enum_section(); False: without it
+
+
+def glasgow_sweep(bench, sweep):
+    """The Glasgow solver's runs of glasgow_runs.csv for one benchmark and sweep ("enum" both benchmarks, "count"
+    labelled), all statuses, or None until every instance has a final status."""
+    g = csv("glasgow_runs.csv")
+    g = g[(g.bench == bench) & (g.sweep == sweep)]
+    final = g[g.status.isin(["COMPLETED", "TIMEOUT", "OOM", "ERROR"])]
+    if final[["dataset", "pattern_name"]].drop_duplicates().shape[0] < len(instance_keys(bench)):
+        return None
+    return g
+
+
+def glasgow_phases(bench, sweep="enum"):
+    """The Glasgow solver's completed runs in the frame of enum_e2e.csv, or None without INCLUDE_GLASGOW_ENUM or until
+    every instance has a final status. Its runtime (after reading, whole ms) less its search time is drawn as Filter
+    (its preprocessing: supplemental graphs and initial domains), its search time as Enumerate; no ordering phase,
+    no index. Runtimes are floored at 1 ms (80 unlabelled runs report 0)."""
+    g = glasgow_sweep(bench, sweep) if INCLUDE_GLASGOW_ENUM else None
+    if g is None:
+        return None
+    g = g[g.status == "COMPLETED"]
+    # whole ms: a 0 is floored at 1 ms (its resolution, as in every Glasgow comparison), not at TIME_FLOOR_MS
+    run, search = g.runtime_ms.astype(float).clip(lower=1.0), g.search_ms.astype(float).fillna(0)
+    return pd.DataFrame({"bench": bench, "tool": GLASGOW, "dataset": g.dataset, "pattern_name": g.pattern_name,
+                         "status": "COMPLETED", "limit": ENUM_LIMIT if sweep == "enum" else np.nan, "read": np.nan,
+                         "filter": (run - search).clip(lower=0), "order": 0.0, "symmetry": 0.0, "enumerate": search,
+                         "count": g["count"].astype(float), "limit_reached": g.limit_reached.astype(bool),
+                         "label_index": False, "index_ms": 0.0})
+
+
+def glasgow_oom(bench, sweep="enum"):
+    """Datasets on which every Glasgow run of the sweep was killed by the memory limit (SLURM's 120 G)."""
+    g = glasgow_sweep(bench, sweep)
+    if g is None:
+        return set()
+    return {ds for ds, s in g.groupby("dataset").status if (s == "OOM").all()}
 
 
 _SYSTEM_ORDER = None
@@ -1468,6 +1510,11 @@ def fig_cactus():
         series = {t: np.sort(phase_time(sub[sub.tool == t]).to_numpy()) for t in plot_tool_order() + [GRAPHQL]}
         if bench == "mccreesh":
             series[GLASGOW] = np.sort(glasgow.to_numpy())
+        elif INCLUDE_GLASGOW_ENUM and glasgow_sweep("imsm", "count") is not None:
+            # the labelled counting runs (2026-12-23); DBLP, EU2005, Patents and YouTube: every run out of memory
+            gl = glasgow_sweep("imsm", "count")
+            gl = gl[(gl.status == "COMPLETED") & gl.dataset.isin(datasets)]
+            series[GLASGOW] = np.sort(gl.runtime_ms.astype(float).clip(lower=FLOOR).to_numpy())
         done = {}
         for t, y in series.items():
             done[t] = len(y)
@@ -1538,6 +1585,10 @@ def fig_e2e_phases(enum=False):
     pil = {b: pilos_phases(b) if enum and INCLUDE_PILOS else None for b in ("imsm", "mccreesh")}
     # INE (enumeration only): its elimination drawn as Filter, its VF2 search as Enumerate
     ine = {b: ine_phases(b) if enum else None for b in ("imsm", "mccreesh")}
+    # Glasgow (enumeration only): preprocessing drawn as Filter, search as Enumerate; on the datasets where every run
+    # was killed by the memory limit no bar is drawn, only "OOM"
+    gss = {b: glasgow_phases(b) if enum else None for b in ("imsm", "mccreesh")}
+    oom = {b: glasgow_oom(b) if gss[b] is not None else set() for b in ("imsm", "mccreesh")}
 
     def load(bench):
         if enum:
@@ -1545,7 +1596,7 @@ def fig_e2e_phases(enum=False):
         else:
             loader = (lambda: imsm_phases(PLOT_IMSM)) if bench == "imsm" else mcc_phases
             d = pd.concat([loader(), orbitsi_phases(bench)], ignore_index=True)
-        for extra in (gql[bench], pil[bench], ine[bench]):
+        for extra in (gql[bench], pil[bench], ine[bench], gss[bench]):
             if extra is not None:
                 d = pd.concat([d, extra], ignore_index=True)
         return with_index(d, bench, charge=E2E_INDEX_CHARGE)
@@ -1621,9 +1672,14 @@ def fig_e2e_phases(enum=False):
         assert done.max() <= total
         return {tool: (int(done[tool]), int(fastest[tool])) for tool in tools}
 
-    def panel(ax, summ, title, order):
-        ymin = 10 ** np.floor(np.log10(min(v[0] for v in summ.values()) / 2))
+    def panel(ax, summ, title, order, skip=(), name_pt=8):
+        """skip: systems drawn as "OOM" instead of a bar (left out of the axis limits)."""
+        drawn = {t: v for t, v in summ.items() if t not in skip}
+        ymin = 10 ** np.floor(np.log10(min(v[0] for v in drawn.values()) / 2))
         for i, t in enumerate(order):
+            if t in skip:
+                ax.text(i, ymin * 1.4, "OOM", rotation=90, ha="center", va="bottom", fontsize=fs(8))
+                continue
             g, lo, hi, shares, _ = summ[t]
             span, bottom, cum = np.log(g / ymin), ymin, 0.0
             for p, s in zip(SEGMENTS, shares):
@@ -1638,7 +1694,7 @@ def fig_e2e_phases(enum=False):
             ax.errorbar(i, g, yerr=[[g - lo], [hi - g]], ecolor="black", elinewidth=1.5, capsize=3,
                         capthick=1.5, fmt="none")
         ax.set_yscale("log")
-        top = max(v[2] for v in summ.values())
+        top = max(v[2] for v in drawn.values())
         ax.set_ylim(bottom=ymin, top=top * (top / ymin) ** 0.06)
         ax.yaxis.set_major_locator(mticker.LogLocator(base=10))
         ax.yaxis.set_major_formatter(mticker.FuncFormatter(ms_tick))
@@ -1650,7 +1706,7 @@ def fig_e2e_phases(enum=False):
         style_axis(ax)
         ax.set_title(title, fontsize=fs(), pad=0.4 * fs())
         for label in ax.get_xticklabels():   # 8 pt: the rotated system names are tight in bold
-            label.set_fontsize(fs(8))
+            label.set_fontsize(fs(name_pt))
 
     # stack_rows sets the final height; this grid only places the panels side by side
     fig, lab, unl = bench_grid((13.5, 11.8), top=0.875, bottom=0.11, left=0.075, right=0.995, hspace=1.42,
@@ -1667,14 +1723,16 @@ def fig_e2e_phases(enum=False):
         for ax, ds in zip(axes, datasets):
             summ = summarise(d, keys, ds, tools)
             n = summ[tools[0]][4]
-            print(f"  {ds:14s} n={n:3d}  " + "  ".join(f"{t} {summ[t][0]:.4g} [" + "/".join(f"{100 * s:.0f}" for s in summ[t][3]) + "]"
+            skip = {GLASGOW} if ds in oom[bench] else set()
+            print(f"  {ds:14s} n={n:3d}  " + "  ".join(f"{t} OOM" if t in skip else f"{t} {summ[t][0]:.4g} [" + "/".join(f"{100 * s:.0f}" for s in summ[t][3]) + "]"
                                                    for t in tools))
             counts = instance_counts(d, ds, int(totals[ds]), tools)
             print(f"  {'':14s} of {int(totals[ds])}: " + "  ".join(f"{SHORT.get(t, t)} done {c[0]} fastest {c[1]}" for t, c in counts.items()))
-            panel(ax, summ, f"{LABEL[ds]} (n={n})", order)
+            # enumeration, unlabelled: five panels of 11 bars in the width of four, so 7 pt names (and smaller gaps below)
+            panel(ax, summ, f"{LABEL[ds]} (n={n})", order, skip, name_pt=7 if enum and bench == "mccreesh" else 8)
 
     for row in (lab[:4], lab[4:], unl):
-        equal_gaps(fig, row, left=0.035, right=0.995, gap=0.016)
+        equal_gaps(fig, row, left=0.035, right=0.995, gap=0.006 if enum and row is unl else 0.016)
     # a wide figure: fixed-height panels stacked under the legend, the height following from the text
     height = stack_rows(fig, [lab[:4], lab[4:], unl], PANEL_IN, gap_in=0.12, heading_in=[HEADING_IN, 0.0, HEADING_IN],
                         top_in=LEGEND_IN)
@@ -1740,6 +1798,73 @@ def glasgow_section():
 
 
 glasgow_section();
+
+# %% [markdown]
+# ### The Glasgow solver: enumeration (both benchmarks) and labelled counting
+# The 2026-12-23 sweep (results/glasgow_labelled_20261223): the enumeration protocol (10^5 embeddings) on all 800 + 480
+# instances and counting on the 800 labelled ones, non-induced, sequential, 1800 s, one NUMA domain (120 G) as every
+# other system. Labelled graphs as vertex-labelled LAD. Against IterOrbit's paper runs (enumeration: enum_e2e.csv;
+# counting: Table tab:count's runs), both without loading and floored at 1 ms (Glasgow's resolution). Counts are
+# compared capped at 10^5 for enumeration (against IterOrbit's, else any other system's).
+
+# %%
+def glasgow_enum_section():
+    FLOOR = 1.0
+
+    def gm(x):
+        return float(np.exp(np.log(np.asarray(x, dtype=float)).mean()))
+
+    e = csv("enum_e2e.csv")
+    for bench, sweep in (("imsm", "enum"), ("mccreesh", "enum"), ("imsm", "count")):
+        g = glasgow_sweep(bench, sweep)
+        if g is None:
+            print(f"{BENCH[bench]} {sweep}: sweep not complete")
+            continue
+        g = g.set_index(["dataset", "pattern_name"])
+        if sweep == "enum":
+            x = e[(e.bench == bench) & (e.tool == "IterOrbit") & (e.status == "COMPLETED")]
+            x = with_index(x, bench, charge=E2E_INDEX_CHARGE).set_index(["dataset", "pattern_name"])
+            o_ms = phase_time(x)
+            o_cnt = x["count"].astype(float).clip(upper=ENUM_LIMIT)
+            oth = e[(e.bench == bench) & (e.status == "COMPLETED") & (e.tool != "IterOrbit")]
+            oth_cnt = oth.assign(c=oth["count"].astype(float).clip(upper=ENUM_LIMIT)).groupby(["dataset", "pattern_name"]).c.first()
+            ref = o_cnt.reindex(g.index).fillna(oth_cnt.reindex(g.index))
+            g_cnt = g["count"].astype(float).clip(upper=ENUM_LIMIT)
+        else:
+            ph = imsm_phases(IMSM_ALL)
+            x = ph[ph.tool == "IterOrbit"].set_index(["dataset", "pattern_name"])
+            o_ms = phase_time(x)
+            ref = csv("labelled_e2e_per_pattern.csv").set_index(["dataset", "pattern_name"]).ox_emb.astype(float).reindex(g.index)
+            g_cnt = g["count"].astype(float)
+        done = g.status == "COMPLETED"
+        o_done = pd.Series(True, index=o_ms.index).reindex(g.index).fillna(False).astype(bool)
+        chk = done & ref.notna()
+        wrong = int((g_cnt[chk] != ref[chk]).sum())
+        print(f"\n{BENCH[bench]} {sweep}: {len(g)} instances; Glasgow " + ", ".join(f"{s} {n}" for s, n in g.status.value_counts().items())
+              + f"; IterOrbit completed {int(o_done.sum())}; only Glasgow {int((done & ~o_done).sum())}, only IterOrbit "
+              f"{int((~done & o_done).sum())}; counts checked {int(chk.sum())}, wrong {wrong}, unchecked {int((done & ref.isna()).sum())}")
+        both = done & o_done
+        gms = g.runtime_ms.astype(float)[both].clip(lower=FLOOR)
+        oms = o_ms.reindex(g.index)[both].clip(lower=FLOOR)
+        r = gms / oms
+        print(f"  both completed {int(both.sum())}: IterOrbit {gm(r):.2f}x faster (geo), faster on {(r > 1).sum()}, "
+              f"Glasgow on {(r < 1).sum()}, ties {(r == 1).sum()}; Glasgow search share of its time (median) "
+              f"{100 * (g.search_ms.astype(float)[both] / g.runtime_ms.astype(float)[both].clip(lower=1)).median():.0f}%")
+        rows = []
+        for ds in (IMSM_ALL if bench == "imsm" else MCC):
+            s = g.index.get_level_values(0) == ds
+            rr = r[r.index.get_level_values(0) == ds]
+            rows.append({"dataset": ds, "n": int(s.sum()), "glasgow_done": int(done[s].sum()),
+                         "oom": int((g.status[s] == "OOM").sum()), "timeout": int((g.status[s] == "TIMEOUT").sum()),
+                         "io_done": int(o_done[s].sum()), "both": len(rr),
+                         "io_speedup": gm(rr) if len(rr) else np.nan, "io_faster": int((rr > 1).sum()),
+                         "glasgow_faster": int((rr < 1).sum()),
+                         "glasgow_ms": gm(gms[gms.index.get_level_values(0) == ds]) if len(rr) else np.nan,
+                         "iterorbit_ms": gm(oms[oms.index.get_level_values(0) == ds]) if len(rr) else np.nan})
+        print(pd.DataFrame(rows).round(2).to_string(index=False))
+
+
+glasgow_enum_section();
 
 # %% [markdown]
 # ### Induced subgraph isomorphism (unlabelled)
@@ -2565,6 +2690,9 @@ def fig_enum_cactus():
     ie = [ine_phases(b) for b in ("imsm", "mccreesh")]
     if all(p is not None for p in ie):
         e = pd.concat([e] + ie, ignore_index=True)
+    gs = [glasgow_phases(b) for b in ("imsm", "mccreesh")]   # labelled: every run on four datasets out of memory
+    if all(p is not None for p in gs):
+        e = pd.concat([e] + gs, ignore_index=True)
 
     def legend_order():
         order = plot_tool_order()
