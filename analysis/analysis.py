@@ -677,6 +677,43 @@ def ine_phases(bench):
                          "limit_reached": g["count"] >= ENUM_LIMIT, "label_index": False, "index_ms": 0.0})
 
 
+_SYSTEM_ORDER = None
+
+
+def system_order():
+    """The order of the systems in every figure (user's choice 2026-12-23): slowest first by enumeration time, i.e.
+    each system's geometric-mean time (own timers, index charged per query as in enum_cactus.pdf) over the instances
+    all of them completed, both benchmarks pooled. Glasgow, which has no enumeration runs, goes just before OrbitSI."""
+    global _SYSTEM_ORDER
+    if _SYSTEM_ORDER is None:
+        e = csv("enum_e2e.csv")
+        e = e[e.status == "COMPLETED"]
+        frames = []
+        for b in ("imsm", "mccreesh"):
+            extra = [graphql_phases(b, "enum"), pilos_phases(b), ine_phases(b)]
+            x = pd.concat([e[e.bench == b]] + [g.assign(bench=b, status="COMPLETED") for g in extra if g is not None],
+                          ignore_index=True)
+            frames.append(with_index(x, b, charge=E2E_INDEX_CHARGE))
+        x = pd.concat(frames, ignore_index=True)
+        x["t"] = phase_time(x)
+        t = x.pivot_table(index=["bench", "dataset", "pattern_name"], columns="tool", values="t", aggfunc="first").dropna()
+        g = {c: gmean(t[c]) for c in t.columns}
+        order = sorted(g, key=g.get, reverse=True)
+        i = order.index("OrbitSI")
+        _SYSTEM_ORDER = order[:i] + ["Glasgow"] + order[i:]
+        print(f"system order (geo ms over {len(t)} instances all {len(g)} completed): "
+              + ", ".join(f"{c} {g[c]:.3g}" if c in g else c for c in _SYSTEM_ORDER))
+    return _SYSTEM_ORDER
+
+
+def ordered(tools):
+    """tools in system_order()."""
+    tools = set(tools)
+    missing = tools - set(system_order())
+    assert not missing, f"no place in system_order(): {missing}"
+    return [t for t in system_order() if t in tools]
+
+
 def enum_extra(bench, datasets, graphql=True):
     """The enumeration runs not in enum_e2e.csv, completed only, on the given datasets: GraphQL's (with graphql) and,
     with INCLUDE_PILOS, Pilos's; each once its sweep on the benchmark is complete."""
@@ -879,7 +916,7 @@ params_section();
 @fitted
 def fig_filter_tradeoff():
     setup(6.6)
-    SHOWN = {"imsm": ["wordnet", "patents", "eu2005", "human"],
+    SHOWN = {"imsm": ["eu2005", "human", "patents", "wordnet"],   # alphabetical, as every other figure
              "mccreesh": ["LV", "images-CVIU11", "scalefree", "si"]}
     MODES2 = ["OrbitSI", "IterOrbit"]
     Z = 1.96
@@ -1122,9 +1159,8 @@ def fig_refutation():
     # its domain initialisation and root propagation fail; it counts the root as the first node)
     gl = unsat[unsat.glasgow_nodes == 0].assign(tool="Glasgow")
     other_ref = pd.concat([other_ref, gl[["tool", "dataset", "pattern_name"]]], ignore_index=True)
-    systems = [t for t in plot_tool_order() if t in OTHERS]
-    systems = (systems[:-1] + ([GRAPHQL] if gqf is not None else []) + ([PILOS] if plf is not None else [])
-               + ([INE] if inf is not None else []) + ["Glasgow", "OrbitSI", "IterOrbit"])   # OrbitSI, IterOrbit last
+    systems = ordered(OTHERS + ([GRAPHQL] if gqf is not None else []) + ([PILOS] if plf is not None else [])
+                      + ([INE] if inf is not None else []) + ["Glasgow", "IterOrbit"])
     hatch = {**OTHER_HATCH, "IterOrbit": "xx", "Glasgow": "++"}
     color = {**TOOL_COLOR, "Glasgow": S[7], PILOS: "white"}   # white: the tables' light grey is too close to Glasgow's
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.0), sharey=True)
@@ -1439,15 +1475,9 @@ def fig_cactus():
         ax.xaxis.set_major_locator(mticker.MaxNLocator(nbins=6, integer=True))
         style_axis(ax, CACTUS_TITLE[bench])
         print(f"{BENCH[bench]}: instances completed  " + "  ".join(f"{t} {n}" for t, n in done.items()))
-        if bench == "mccreesh":
-            order = legend_order(sub)
         ax.set_xlim(0, 500)
         ax.xaxis.set_major_locator(mticker.MultipleLocator(100))
-    if all(len(p[p.tool == GRAPHQL]) for p in pooled):
-        x = pd.concat(pooled, ignore_index=True)
-        x["t"] = phase_time(x)
-        order = place_by_gmean(order, GRAPHQL, x.pivot_table(index=["bench", "dataset", "pattern_name"], columns="tool",
-                                                              values="t", aggfunc="first"))
+    order = ordered(plot_tool_order() + [GLASGOW] + ([GRAPHQL] if all(len(p[p.tool == GRAPHQL]) for p in pooled) else []))
     _cactus_finish(fig, axes, order, "cactus")
 
 
@@ -1535,6 +1565,9 @@ def fig_e2e_phases(enum=False):
         return order[:i] + [tool] + order[i:]
 
     def bar_order(bench):
+        return ordered(set(load(bench).tool))
+
+    def bar_order_by_speed(bench):   # before 2026-12-23: each row slowest first by its own times
         order = list(plot_tool_order())
         if enum:
             x = pd.concat([with_index(enum_data[enum_data.bench == b], b, charge=E2E_INDEX_CHARGE) for b in ("imsm", "mccreesh")])
@@ -1834,13 +1867,10 @@ def sota_filter_data():
     filter: cost_ms, plus the index build with INCLUDE_INDEX, in column `index`; cand = mean candidates per
     vertex, 0 when refuted) with its datasets, restricted to the instances OrbitSI and every baseline finished.
     IterOrbit: g=4, I_max=3 labelled; g=5 to the fixpoint unlabelled."""
-    ORDER = plot_tool_order()
     gqf = {b: graphql_filter(b) for b in ("imsm", "mccreesh")}
-    if any(g is not None for g in gqf.values()):
-        ORDER = ORDER[:-2] + [GRAPHQL] + ORDER[-2:]
     inf = {b: ine_filter(b) for b in ("imsm", "mccreesh")}
-    if any(g is not None for g in inf.values()):
-        ORDER = ORDER[:-2] + [INE] + ORDER[-2:]
+    ORDER = ordered(plot_tool_order() + ([GRAPHQL] if any(g is not None for g in gqf.values()) else [])
+                    + ([INE] if any(g is not None for g in inf.values()) else []))
 
     def ine(bench):
         g = inf[bench]
@@ -2550,7 +2580,7 @@ def fig_enum_cactus():
                                                                     values="t", aggfunc="first"))
         return order
 
-    order = legend_order()
+    order = ordered(set(e[e.status == "COMPLETED"].tool))
     fig, axes = plt.subplots(2, 1, figsize=(7.4, 6.2))
     for ax, (bench, datasets) in zip(axes, [("imsm", PLOT_IMSM), ("mccreesh", MCC)]):
         d = e[(e.bench == bench) & (e.status == "COMPLETED") & e.dataset.isin(datasets)].copy()
