@@ -2065,13 +2065,13 @@ def fig_sota_filter_column():
                    fontsize=fs())
     # INE's candidate ratios (labelled up to ~100x, the others' 1-4x): the candidate axis is fitted to the other
     # systems unless INE's largest ratio is within 1.5x of their largest; then an INE ratio past the axis is drawn
-    # clipped near its right edge, filled (every other marker is hollow), with its value after it; the others as usual.
+    # clipped near its right edge, filled (every other marker is hollow), with its value on a line below it; the others as usual.
     clip_at = [None, None]
     for r in range(2):
         cs = [c for c, _ in ine_pts[r]]
         if cs and max(cs) > 1.5 * clims[r][1]:
-            clip_at[r] = clims[r][1] * 1.5
-            clims[r][1] = clip_at[r] * 2.0   # room at the right for the clipped markers' values
+            clip_at[r] = clims[r][1] * 1.4
+            clims[r][1] = clip_at[r] * 1.2   # room at the right for the values centred under the markers
         elif cs:
             clims[r] = [min(clims[r][0], min(cs)), max(clims[r][1], max(cs))]
     for r in range(2):
@@ -2079,11 +2079,15 @@ def fig_sota_filter_column():
                   markeredgewidth=EDGE, linestyle="none", zorder=3)
         for c, y in ine_pts[r]:
             if clip_at[r] is not None and c > clip_at[r]:
-                axes[r][0].plot(clip_at[r], y, clip_on=False, **{**kw, "markerfacecolor": COLOR[INE]})
-                # digits centred on the marker: baseline lowered by half a digit's height (about 0.68 em in
-                # Computer Modern), not va="center", whose box includes the font's depth below the baseline
-                axes[r][0].annotate(f"{c:.0f}" + r"$\times$", (clip_at[r], y), xytext=(12, -0.34 * fs()), textcoords="offset points",
-                                    ha="left", va="baseline", color=COLOR[INE], fontsize=fs(), zorder=5)
+                # the marker in line with the others, its value (7 pt, the refutation figure's small size) on a line
+                # below it: baseline half the marker, a small gap and a digit's height (about 0.68 em in Computer
+                # Modern) below the marker's centre
+                ym = y
+                axes[r][0].plot(clip_at[r], ym, clip_on=False, **{**kw, "markerfacecolor": COLOR[INE]})
+                axes[r][0].annotate(f"{c:.0f}" + r"$\times$", (clip_at[r], ym), xytext=(0, -(MS / 2 + 1.0 + 0.68 * fs(7))),
+                                    textcoords="offset points", ha="center", va="baseline", color=COLOR[INE],
+                                    fontsize=fs(7), zorder=5,
+                                    bbox=dict(facecolor="white", edgecolor="none", pad=0.5))   # over the row separator
                 print(f"  {['Labelled', 'Unlabelled'][r]} row {y}: INE clipped at {clip_at[r]:.3g} (ratio {c:.3g})")
             else:
                 axes[r][0].plot(c, y, **kw)
