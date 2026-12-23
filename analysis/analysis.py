@@ -99,9 +99,9 @@ TOOL_MARKER = {"IterOrbit": "D", "RM": "s", "CaLiG": "^", "VEQ": "o", "DP-iso": 
 PLOT_TOOLS = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
 SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL", "Pilos": "PL", "INE": "INE"}
 MODES = ["Baseline", "OrbitSI", "IterOrbit"]
-MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$ ($\approx$ OSI)",
-              "IterOrbit": r"$T_{\max}=0$ (IO, to fixpoint)"}
-MODE_LABEL_PLAIN = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$", "IterOrbit": r"$T_{\max}=0$"}
+MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$ ($\approx$\,OSI)",
+              "IterOrbit": r"$T_{\max}=\infty$ (IO)"}
+MODE_LABEL_PLAIN = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$", "IterOrbit": r"$T_{\max}=\infty$"}
 MODE_COLOR = {"Baseline": S[2], "OrbitSI": S[0], "IterOrbit": S[1]}
 MODE_HATCH = {"Baseline": "//", "OrbitSI": "\\\\", "IterOrbit": "xx"}
 SIZES = [3, 4, 5]
@@ -776,7 +776,7 @@ benchmarks();
 
 # %% [markdown]
 # ## Filtering on labelled graphs and without labels
-# The single pass ($T_{\max}=1$, "OrbitSI" mode in the CSVs) and the fixpoint ($T_{\max}=0$, "IterOrbit"), as
+# The single pass ($T_{\max}=1$, "OrbitSI" mode in the CSVs) and the fixpoint ($T_{\max}=\infty$, "IterOrbit"), as
 # plotted in `filter_tradeoff.pdf` (mean reduction, geometric-mean time) and `iteration_gain.pdf`.
 
 # %%
@@ -910,7 +910,7 @@ params_section();
 # %% [markdown]
 # ### Figure `filter_tradeoff.pdf`
 # Filtering time vs mean reduction, single pass vs fixpoint, four datasets per benchmark; markers are the
-# geometric-mean time and arithmetic-mean reduction, lines their 95% confidence intervals.
+# geometric-mean time and arithmetic-mean reduction, and an arrow joins the single pass to the fixpoint at each g.
 
 # %%
 @fitted
@@ -919,53 +919,52 @@ def fig_filter_tradeoff():
     SHOWN = {"imsm": ["eu2005", "human", "patents", "wordnet"],   # alphabetical, as every other figure
              "mccreesh": ["LV", "images-CVIU11", "scalefree", "si"]}
     MODES2 = ["OrbitSI", "IterOrbit"]
-    Z = 1.96
-    # markers as in sota_filter.pdf: hollow, in the cactus plots' darker Dark2 colours (I_max=1 ~ OrbitSI's,
-    # the fixpoint IterOrbit's), with its marker size, edge width and confidence bars
+    # hollow markers (white fill, so arrows never show through) in the cactus plots' darker Dark2 colours
+    # (T_max=1 ~ OrbitSI's, the fixpoint IterOrbit's), with sota_filter.pdf's marker size and edge width
     D = sns.color_palette("Dark2")
     COLOR = {"OrbitSI": D[5], "IterOrbit": D[1]}
     MS, EDGE = 10, 2.2
-    CI_ALPHA, CI_WIDTH, CI_CAP = 0.8, 1.4, 3
+    ARROW = dict(arrowstyle="-|>", color="0.35", lw=1.4, mutation_scale=11)
 
     def tick(v, _):
         return f"{v / 1000:g}k" if v >= 1000 else f"{v:g}"
 
     def panel(ax, d, title):
         m = d.groupby(["mode", "graphlet_size"]).agg(
-            x=("cost_ms", lambda c: gmean(c)), y=("reduction_pct", "mean"),
-            lse=("cost_ms", lambda c: Z * np.log(np.clip(c, 1e-3, None)).std(ddof=1) / np.sqrt(len(c)) if len(c) > 1 else 0.0),
-            yse=("reduction_pct", lambda r: Z * r.std(ddof=1) / np.sqrt(len(r)) if len(r) > 1 else 0.0),
-        ).reset_index()
-        m["x1"], m["x3"] = m.x / np.exp(m.lse), m.x * np.exp(m.lse)
-        m["y1"], m["y3"] = m.y - m.yse, m.y + m.yse
-        for _, r in m.iterrows():
-            col, ls = COLOR[r["mode"]], SIZE_LINESTYLE[r.graphlet_size]
-            _, _, bars = ax.errorbar(r.x, r.y, xerr=[[r.x - r.x1], [r.x3 - r.x]], yerr=[[r.y - r.y1], [r.y3 - r.y]],
-                                     fmt="none", ecolor=col, elinewidth=CI_WIDTH, capsize=CI_CAP, capthick=CI_WIDTH,
-                                     alpha=CI_ALPHA, zorder=2)
-            for b in bars:
-                b.set_linestyle(ls)
-            ax.plot(r.x, r.y, marker=SIZE_MARKER[r.graphlet_size], markersize=MS, markerfacecolor="none",
-                    markeredgecolor=col, markeredgewidth=EDGE, linestyle="none", zorder=3)
+            x=("cost_ms", lambda c: gmean(c)), y=("reduction_pct", "mean")).reset_index()
         ax.set_xscale("log")
-        lo, hi = min(0.0, m.y1.min()), max(m.y.max(), m.y3.max())
+        lo, hi = min(0.0, m.y.min()), m.y.max()
         span = max(hi - lo, 1.0)
-        ax.set_ylim(lo - 0.08 * span, hi + 0.12 * span)
+        ax.set_ylim(lo - 0.10 * span, hi + 0.14 * span)
         if hi < 1.0:
             ax.set_ylim(-0.25, 5)
-        xmin, xmax = m.x1.min(), m.x3.max()
-        pad = max((xmax / xmin) ** 0.12, 1.25)
+        xmin, xmax = m.x.min(), m.x.max()
+        pad = max((xmax / xmin) ** 0.12, 1.3)
         ax.set_xlim(xmin / pad, xmax * pad)
         decades = np.log10(ax.get_xlim()[1] / ax.get_xlim()[0])
         if decades < 0.6:
             ax.xaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
         else:
-            ax.xaxis.set_major_locator(mticker.LogLocator(base=10, subs=(1, 2, 5) if decades < 2.2 else (1,), numticks=12))
+            ax.xaxis.set_major_locator(mticker.LogLocator(base=10, subs=(1, 2, 5) if decades < 1.4 else (1,), numticks=12))
         ax.xaxis.set_major_formatter(mticker.FuncFormatter(tick))
         ax.xaxis.set_minor_formatter(mticker.NullFormatter())
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=4))
         style_axis(ax, title, tick_size=10)
         ax.title.set_fontsize(fs())
+        # one arrow per g, from the single pass to the fixpoint; the limits are set, so distances in points are
+        # final. Markers that nearly touch would hide an arrow between their edges: such arrows run centre to
+        # centre and are drawn over the markers instead
+        to_pt = ax.transData + fig.dpi_scale_trans.inverted()
+        for g in SIZES:
+            a = m[(m["mode"] == "OrbitSI") & (m.graphlet_size == g)].iloc[0]
+            b = m[(m["mode"] == "IterOrbit") & (m.graphlet_size == g)].iloc[0]
+            dist = 72 * np.hypot(*(to_pt.transform((b.x, b.y)) - to_pt.transform((a.x, a.y))))
+            short = dist < 1.5 * MS
+            ax.annotate("", xy=(b.x, b.y), xytext=(a.x, a.y), zorder=4 if short else 2,
+                        arrowprops=dict(ARROW, shrinkA=0 if short else 6, shrinkB=0 if short else 7))
+            for p, mode in ((a, "OrbitSI"), (b, "IterOrbit")):
+                ax.plot(p.x, p.y, marker=SIZE_MARKER[g], markersize=MS, markerfacecolor="white",
+                        markeredgecolor=COLOR[mode], markeredgewidth=EDGE, linestyle="none", zorder=3)
 
     fig = plt.figure(figsize=(6.6, 8.8))
     BLOCK_GAP = 0.04
@@ -985,15 +984,16 @@ def fig_filter_tradeoff():
     block_heading(fig, axes[4:], "Unlabelled", fontsize=12)
     shared_ylabel(fig, axes, r"Mean reduction (\%)")
     shared_xlabel(fig, axes, "Total filtering time (ms, log scale)")
-    mode_h = [plt.Line2D([0], [0], marker="o", linestyle="none", markersize=9, markerfacecolor="none",
+    mode_h = [plt.Line2D([0], [0], marker="o", linestyle="none", markersize=9, markerfacecolor="white",
                          markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL[m]) for m in MODES2]
-    size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle=SIZE_LINESTYLE[s], color="black", markersize=9,
-                         markerfacecolor="none", markeredgecolor="black", markeredgewidth=EDGE, label=rf"$g={s}$") for s in SIZES]
+    size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle="none", color="black", markersize=9,
+                         markerfacecolor="white", markeredgecolor="black", markeredgewidth=EDGE,
+                         label=rf"$g={s}$") for s in SIZES]
     # the two modes on one row, the graphlet sizes on the next, compact enough to stay within the figure in bold
     fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.978), loc="center", ncol=2, frameon=False,
-               columnspacing=0.4, handletextpad=0.05, handlelength=0.8, borderaxespad=0)
-    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.944), loc="center", ncol=3, frameon=False,
-               columnspacing=1.2, handletextpad=0.4, handlelength=2.0, borderaxespad=0)
+               columnspacing=0.4, handletextpad=0.1, handlelength=0.8, borderaxespad=0)
+    fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.936), loc="center", ncol=3, frameon=False,
+               columnspacing=1.2, handletextpad=0.1, handlelength=0.8, borderaxespad=0)
     save(fig, "filter_tradeoff")
 
 
