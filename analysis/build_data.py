@@ -269,6 +269,39 @@ def pilos_runs():
     return pd.DataFrame(rows)
 
 
+INE_LOGS = [  # (sweep, log glob): INE (Dahm et al., ICPR 2012), our implementation (INE/), one log per instance
+    ("filter", "results/ine_filter_20261223/logs/*/*/*.out"),   # --filter-only, 1800 s
+]
+
+
+def ine_runs():
+    """INE's runs: logs/<bench>/<dataset>/<instance>.out. filter_ms is its whole iterative elimination (every
+    pass's features of both graphs and compatibility matrix); avg/min/max_candidates are per pattern vertex. A run
+    is refuted when INE rejects the instance (fewer data vertices left than pattern vertices: "Isomorphism not
+    possible", no candidate lines) or a pattern vertex has no candidate left; avg_candidates is then 0. A run still
+    in progress has no STATUS line and is recorded as MISSING."""
+    rows = []
+    for sweep, pattern in INE_LOGS:
+        for p in sorted(glob.glob(os.path.join(ROOT, pattern))):
+            t = read(p)
+            bench, dataset = p.split(os.sep)[-3:-1]
+            rejected = "Isomorphism not possible" in t
+            m = re.search(r"^Remaining data vertices: (\d+) of (\d+)", t, re.M)
+            avg, mn = num(r"^Avg candidates per vertex: ([\d.]+)", t), num(r"^Min candidates for a vertex: (\d+)", t)
+            refuted = rejected or mn == 0
+            rows.append({"bench": bench, "sweep": sweep, "dataset": dataset,
+                         "pattern_name": os.path.basename(p)[:-len(".out")],
+                         "status": num(r"^STATUS: (\w+)", t, str) or "MISSING", "elapsed_ms": num(r"^ELAPSED_MS: (\d+)", t),
+                         "read_ms": num(r"^Total loading time: ([\d.]+)", t),
+                         "filter_ms": num(r"^Total filtering time: ([\d.]+)", t),
+                         "iterations": num(r"^Iterations: (\d+)", t),
+                         "remaining": int(m.group(1)) if m else None, "data_vertices": int(m.group(2)) if m else None,
+                         "rejected": rejected, "refuted": refuted,
+                         "avg_candidates": 0.0 if refuted else avg, "min_candidates": mn,
+                         "max_candidates": num(r"^Max candidates for a vertex: (\d+)", t)})
+    return pd.DataFrame(rows)
+
+
 PILOS_MEM_LOGS = [  # (bench, log glob): pilos_enum_array.sbatch MEASURE_MEM=1, SOTA/_baseline_test_scripts/submit_pilos_mem.sh
     ("imsm", "imsm-analysis/logs/enum_mem_20261219/pilos/pilos_*_[0-9]*.out"),
     ("mccreesh", "mccreesh-analysis/logs/enum_mem_20261219/pilos/pilos_*_[0-9]*.out"),
@@ -391,6 +424,7 @@ PARSED = {
     "graphql_runs.csv": graphql_runs,
     "pilos_runs.csv": pilos_runs,
     "pilos_mem.csv": pilos_mem,
+    "ine_runs.csv": ine_runs,
     "index_build_logs.csv": index_build_logs,
     "labelled_graphs.csv": labelled_graphs,
 }

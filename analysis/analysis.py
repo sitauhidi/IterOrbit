@@ -93,10 +93,11 @@ S = sns.color_palette("Set2")
 OKABE_ITO = {"orange": "#E69F00", "sky blue": "#56B4E9", "bluish green": "#009E73", "yellow": "#F0E442",
              "blue": "#0072B2", "vermillion": "#D55E00", "reddish purple": "#CC79A7", "black": "#000000"}
 TOOLS = ["IterOrbit", "RM", "DP-iso", "VEQ", "CaLiG"]
-TOOL_COLOR = {"IterOrbit": S[1], "RM": S[0], "VEQ": S[2], "DP-iso": S[3], "CaLiG": S[4], "OrbitSI": S[5], "GraphQL": "#1f78b4"}
-TOOL_MARKER = {"IterOrbit": "D", "RM": "s", "CaLiG": "^", "VEQ": "o", "DP-iso": "v", "OrbitSI": "P", "GraphQL": "p"}
+TOOL_COLOR = {"IterOrbit": S[1], "RM": S[0], "VEQ": S[2], "DP-iso": S[3], "CaLiG": S[4], "OrbitSI": S[5], "GraphQL": "#1f78b4",
+              "INE": "#9edae5"}   # light cyan: Set2 has no colour left
+TOOL_MARKER = {"IterOrbit": "D", "RM": "s", "CaLiG": "^", "VEQ": "o", "DP-iso": "v", "OrbitSI": "P", "GraphQL": "p", "INE": "<"}
 PLOT_TOOLS = ["IterOrbit", "OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
-SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL", "Pilos": "PL"}
+SHORT = {"IterOrbit": "IO", "OrbitSI": "OSI", "Glasgow": "GSS", "GraphQL": "GQL", "DP-iso": "DP", "CaLiG": "CL", "Pilos": "PL", "INE": "INE"}
 MODES = ["Baseline", "OrbitSI", "IterOrbit"]
 MODE_LABEL = {"Baseline": "Baseline", "OrbitSI": r"$T_{\max}=1$ ($\approx$ OSI)",
               "IterOrbit": r"$T_{\max}=0$ (IO, to fixpoint)"}
@@ -450,7 +451,7 @@ def with_index(d, bench, charge=None):
     """d (a phase frame of one benchmark) with an "index" column (ms): the build time of the indexes the
     tool's filter reads on that instance's data graph; for IterOrbit its label index where the run built one
     (label_index, the enumeration sweep), else 0 (its filter counts labels itself); GuP's and Pilos's own index_ms
-    (Pilos: each run built its own eigenvalue index, pilos_runs.csv).
+    (Pilos: each run built its own eigenvalue index, pilos_runs.csv); 0 for INE, which builds no index.
     Under INDEX_CHARGE "amortised" each build is divided by the number of instances on that data graph that
     every system in d completed (on a labelled graph, the panels' n); "index_full" keeps the whole build.
     `charge` overrides INDEX_CHARGE (the end-to-end figures charge "per query")."""
@@ -467,7 +468,7 @@ def with_index(d, bench, charge=None):
     io = np.array([ix.at[g, "iterorbit_used_ms"] for g in graph])
     io = np.where(d.label_index.fillna(False).astype(bool), io, 0.0) if "label_index" in d else np.zeros(len(d))
     gup = d.index_ms.to_numpy() if "index_ms" in d else np.full(len(d), np.nan)
-    full = np.select([d.tool == "IterOrbit", d.tool.isin(["GuP", PILOS])], [io, gup], used)
+    full = np.select([d.tool == "IterOrbit", d.tool.isin(["GuP", PILOS]), d.tool == INE], [io, gup, 0.0], used)
     share = 1.0
     if (charge or INDEX_CHARGE) == "amortised":
         # each data graph's indexes built once, for the instances on that graph that every system in d
@@ -637,6 +638,25 @@ def pilos_phases(bench):
                          "status": "COMPLETED", "limit": ENUM_LIMIT, "read": np.nan, "filter": g.preprocessing_ms,
                          "order": 0.0, "symmetry": 0.0, "enumerate": g.enumerate_ms, "count": g["count"].astype(float),
                          "limit_reached": g["count"] >= ENUM_LIMIT, "label_index": False, "index_ms": g.index_ms})
+
+
+INE = "INE"
+INCLUDE_INE = True   # INE (Dahm et al., ICPR 2012; our implementation) in sota_filter and refutation; False: without it
+
+
+def ine_filter(bench):
+    """INE's filter-only runs on one benchmark: dataset, pattern_name, status, cost_ms (its whole iterative
+    elimination), cand (mean candidates per pattern vertex, 0 when refuted), refuted (rejected, or a pattern vertex
+    left without candidates); None without INCLUDE_INE or until every instance has a final status."""
+    if not INCLUDE_INE:
+        return None
+    g = csv("ine_runs.csv")
+    g = g[(g.bench == bench) & (g.sweep == "filter")]
+    final = g[g.status.isin(["COMPLETED", "TIMEOUT", "ERROR"])]
+    if final[["dataset", "pattern_name"]].drop_duplicates().shape[0] < len(instance_keys(bench)):
+        return None
+    return pd.DataFrame({"dataset": g.dataset, "pattern_name": g.pattern_name, "status": g.status,
+                         "cost_ms": g.filter_ms, "cand": g.avg_candidates, "refuted": g.refuted.astype(bool)})
 
 
 def enum_extra(bench, datasets, graphql=True):
@@ -1031,7 +1051,8 @@ fig_iteration_gain()
 # Unsatisfiable unlabelled pairs proved so by filtering alone (LV, Images, Meshes; Scalefree and SI pairs all
 # have embeddings): IterOrbit (g=5 to the fixpoint, its configuration here), OrbitSI, RapidMatch, DP-iso, VEQ and
 # CaLiG, and Glasgow before any search (its decision runs with 0 search nodes). DP-iso's refutations come from its
-# filter-only run (its end-to-end build prints no candidate sets on this benchmark).
+# filter-only run (its end-to-end build prints no candidate sets on this benchmark). With INCLUDE_INE, INE's filter-only
+# runs too (a rejection or an empty candidate set).
 
 # %%
 @fitted
@@ -1039,7 +1060,8 @@ def fig_refutation():
     setup(7.2)
     FAMILIES = ["LV", "images-CVIU11", "meshes-CVIU11"]
     OTHERS = ["OrbitSI", "RM", "DP-iso", "VEQ", "CaLiG"]
-    OTHER_HATCH = {"OrbitSI": "..", "RM": "//", "DP-iso": "\\\\", "VEQ": "--", "CaLiG": "||", GRAPHQL: "O", PILOS: "**"}
+    OTHER_HATCH = {"OrbitSI": "..", "RM": "//", "DP-iso": "\\\\", "VEQ": "--", "CaLiG": "||", GRAPHQL: "O", PILOS: "**",
+                   INE: "oo"}
     gqf = graphql_filter("mccreesh")
     d = mcc_filtering()
     gt = csv("unlabelled_glasgow_ground_truth.csv", dtype={"glasgow_status": str})
@@ -1066,6 +1088,12 @@ def fig_refutation():
         plf = plf[(plf.bench == "mccreesh") & (plf.status == "COMPLETED") & (plf.candidates == 0)]
         print(f"Pilos refutes {len(plf)} pairs (completed runs with 0 candidates)")
         other_ref = pd.concat([other_ref, plf.assign(tool=PILOS)[["tool", "dataset", "pattern_name"]]], ignore_index=True)
+    # INE (filter-only runs): rejected (fewer data vertices left than pattern vertices) or a vertex without candidates
+    inf = ine_filter("mccreesh")
+    if inf is not None:
+        print(f"INE filter finished {int((inf.status == 'COMPLETED').sum())}/480 pairs, refutes {int(inf.refuted.sum())}")
+        other_ref = pd.concat([other_ref, inf[inf.refuted].assign(tool=INE)[["tool", "dataset", "pattern_name"]]],
+                              ignore_index=True)
     bad = [k for k in zip(other_ref.tool, other_ref.dataset, other_ref.pattern_name) if k[1:] not in unsat_keys]
     assert not bad, f"refuted pairs that are satisfiable: {bad[:5]}"
 
@@ -1078,7 +1106,7 @@ def fig_refutation():
     other_ref = pd.concat([other_ref, gl[["tool", "dataset", "pattern_name"]]], ignore_index=True)
     systems = [t for t in plot_tool_order() if t in OTHERS]
     systems = (systems[:-1] + ([GRAPHQL] if gqf is not None else []) + ([PILOS] if plf is not None else [])
-               + ["Glasgow", "OrbitSI", "IterOrbit"])   # OrbitSI, IterOrbit last
+               + ([INE] if inf is not None else []) + ["Glasgow", "OrbitSI", "IterOrbit"])   # OrbitSI, IterOrbit last
     hatch = {**OTHER_HATCH, "IterOrbit": "xx", "Glasgow": "++"}
     color = {**TOOL_COLOR, "Glasgow": S[7], PILOS: "white"}   # white: the tables' light grey is too close to Glasgow's
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.0), sharey=True)
@@ -1099,7 +1127,7 @@ def fig_refutation():
         ax.set_yticks([0, 50, 100])
         style_axis(ax, f"{LABEL[fam]} (n={n})")
         ax.title.set_fontsize(fs())
-        for label in ax.get_xticklabels():   # eight rotated names per panel: smaller, so they do not touch
+        for label in ax.get_xticklabels():   # ten rotated names per panel: smaller, so they do not touch
             label.set_fontsize(fs(7))
     for ax in axes[1:]:
         ax.tick_params(labelleft=False)
@@ -1281,7 +1309,8 @@ CACTUS_D = sns.color_palette("Dark2")
 CACTUS_COLOR = {"IterOrbit": CACTUS_D[1], "RM": CACTUS_D[0], "VEQ": CACTUS_D[2], "DP-iso": CACTUS_D[3], "CaLiG": CACTUS_D[4],
                 "OrbitSI": CACTUS_D[5], "Glasgow": CACTUS_D[7], "GuP": CACTUS_D[6],
                 "GraphQL": "#1f78b4",   # all eight Dark2 colours are taken: ColorBrewer's dark blue (Dark2 has no blue)
-                "Pilos": "#000000"}     # black: only in the enumeration cactus, where Glasgow's grey never appears
+                "Pilos": "#000000",     # black: only in the enumeration cactus, where Glasgow's grey never appears
+                "INE": "#17becf"}       # cyan: only in the filtering comparison
 CACTUS_MARKER = {**TOOL_MARKER, "Glasgow": "X", "GuP": "h", "Pilos": "*"}
 
 
@@ -1768,7 +1797,8 @@ orbit_section();
 # %% [markdown]
 # ### Figure `sota_filter.pdf`
 # Filtering (+ index) time vs candidates per pattern vertex: IterOrbit's filter in its end-to-end configuration
-# against OrbitSI's and the baselines' (GraphQL from its filter-only runs, once complete); markers are the
+# against OrbitSI's and the baselines' (GraphQL from its filter-only runs, once complete; with INCLUDE_INE, INE's
+# filter-only runs, no index); markers are the
 # geometric-mean time and mean candidates, lines their 95% confidence intervals.
 
 # %%
@@ -1781,6 +1811,17 @@ def sota_filter_data():
     gqf = {b: graphql_filter(b) for b in ("imsm", "mccreesh")}
     if any(g is not None for g in gqf.values()):
         ORDER = ORDER[:-2] + [GRAPHQL] + ORDER[-2:]
+    inf = {b: ine_filter(b) for b in ("imsm", "mccreesh")}
+    if any(g is not None for g in inf.values()):
+        ORDER = ORDER[:-2] + [INE] + ORDER[-2:]
+
+    def ine(bench):
+        g = inf[bench]
+        if g is None:
+            return pd.DataFrame()
+        g = g[g.status == "COMPLETED"]
+        return pd.DataFrame({"dataset": g.dataset, "pattern_name": g.pattern_name, "method": INE,
+                             "cost_ms": g.cost_ms, "cand": g.cand})
 
     def graphql(bench):
         g = gqf[bench]
@@ -1810,7 +1851,7 @@ def sota_filter_data():
         s = pd.DataFrame({"dataset": s.dataset, "pattern_name": s.pattern_name,
                           "method": s.tool.map({"rapidmatch": "RM", "calig": "CaLiG", "veq": "VEQ", "dpiso": "DP-iso"}),
                           "cost_ms": s.filter_vertices_time_s * 1000.0, "cand": s.num_candidates_avg})
-        return pd.concat([ox, orbitsi("imsm"), s, graphql("imsm")], ignore_index=True), PLOT_IMSM
+        return pd.concat([ox, orbitsi("imsm"), s, graphql("imsm"), ine("imsm")], ignore_index=True), PLOT_IMSM
 
     def unlabelled():
         f = csv("unlabelled_filter_fixpoint.csv")
@@ -1822,7 +1863,7 @@ def sota_filter_data():
         s = s[s.status == "COMPLETED"]
         s = pd.DataFrame({"dataset": s.dataset, "pattern_name": s.pattern_name, "method": s.tool,
                           "cost_ms": s.filter_ms, "cand": s.avg_candidates})
-        return pd.concat([ox, orbitsi("mccreesh"), s, graphql("mccreesh")], ignore_index=True), MCC
+        return pd.concat([ox, orbitsi("mccreesh"), s, graphql("mccreesh"), ine("mccreesh")], ignore_index=True), MCC
 
     def restrict(d):
         d = d.dropna(subset=["cost_ms", "cand"])
@@ -1889,16 +1930,31 @@ def fig_sota_filter():
             xmin, xmax = max(x.cost_ms.min(), 0.05), x.cost_ms.max()
             x0, x1 = xmin / 1.3, xmax * (xmax / xmin) ** 0.15
             ax.set_xlim(x0, x1)
-            top = max(m.cand.max(), m.k3.max())
-            y1 = top * 1.15 if top > 0 else 1
+            # y-limits from every system but INE when INE's mean is over 1.5x that limit (its labelled means reach ~100x
+            # the others'): it is then drawn clipped at the top, without its candidate whiskers, its value beside it.
+            # Otherwise the limits fit every system, INE's whiskers included.
+            def ylim(x):
+                top = max(x.cand.max(), x.k3.max())
+                return top * 1.15 if top > 0 else 1
+            y1 = ylim(m.drop(index=INE, errors="ignore"))
+            if INE not in m.index or m.loc[INE, "cand"] <= 1.5 * y1:
+                y1 = ylim(m)
             ax.set_ylim(0, y1)
             ax.yaxis.set_major_formatter(mticker.FuncFormatter(yfmt))
             for t, r in m.iterrows():
                 col = COLOR[t]
-                ax.errorbar(r.cost, r.cand, xerr=[[r.cost - r.c1], [r.c3 - r.cost]], yerr=[[r.cand - r.k1], [r.k3 - r.cand]],
+                clipped = r.cand > y1
+                y = 0.93 * y1 if clipped else r.cand
+                yerr = None if clipped else [[r.cand - r.k1], [r.k3 - r.cand]]
+                ax.errorbar(r.cost, y, xerr=[[r.cost - r.c1], [r.c3 - r.cost]], yerr=yerr,
                             fmt="none", ecolor=col, elinewidth=CI_WIDTH, capsize=CI_CAP, capthick=CI_WIDTH, alpha=CI_ALPHA, zorder=2)
-                ax.plot(r.cost, r.cand, marker=TOOL_MARKER[t], markersize=10, markerfacecolor="none",
+                ax.plot(r.cost, y, marker=TOOL_MARKER[t], markersize=10, markerfacecolor="none",
                         markeredgecolor=col, markeredgewidth=EDGE, linestyle="none", zorder=4 if t == "IterOrbit" else 3)
+                if clipped:
+                    v = f"{r.cand / 1000:.1f}k" if r.cand >= 1000 else f"{r.cand:.0f}"
+                    ax.annotate(r"$\uparrow$" + v, (r.cost, y), xytext=(-9, 0), textcoords="offset points",
+                                ha="right", va="center", color=col, fontsize=fs(), zorder=5)
+                    print(f"    {ds}: {t} clipped at {y1:.3g} (mean {r.cand:.4g})")
             style_axis(ax, f"{LABEL[ds]} (n={n})")
 
     for row in (lab[:4], lab[4:], unl):
@@ -1934,7 +1990,7 @@ fig_sota_filter()
 def fig_sota_filter_column():
     setup(6.4, COLUMN_IN)
     COLOR = CACTUS_COLOR
-    EDGE, MS = 1.8, 7
+    EDGE, MS = 1.8, 10
     CI_ALPHA, CI_WIDTH = 0.8, 1.2
     Z = 1.96
     IO = "IterOrbit"
@@ -1942,7 +1998,8 @@ def fig_sota_filter_column():
     draw = [t for t in ORDER if t != IO] + [IO]
     IO_LW = 1.6
     clims = [[1.0, 1.0], [1.0, 1.0]]   # candidates: one scale per benchmark (labelled ratios are 1-4x, unlabelled to 2,000x)
-    tlims = [1.0, 1.0]                 # time: one scale for both
+    tlims = [[1.0, 1.0], [1.0, 1.0]]   # time: one scale per benchmark too (user's choice 2026-12-23)
+    ine_pts = [[], []]                 # INE's candidate ratios per benchmark, drawn once the axis limits are known
 
     def ratio_fmt(v, _):
         return f"{v / 1000:g}k" if v >= 1000 else f"{v:g}"
@@ -1977,13 +2034,17 @@ def fig_sota_filter_column():
                     h = Z * diff.std(ddof=1) / np.sqrt(len(diff)) if len(diff) > 1 else 0.0
                 lo, hi = tr / np.exp(h), tr * np.exp(h)
                 out.append(f"{SHORT.get(t, t)} {c:.2g}/{tr:.2g}x")
-                clims[r] = [min(clims[r][0], c), max(clims[r][1], c)]
-                tlims = [min(tlims[0], lo), max(tlims[1], hi)]
+                if t == INE:
+                    ine_pts[r].append((c, y))
+                else:
+                    clims[r] = [min(clims[r][0], c), max(clims[r][1], c)]
+                tlims[r] = [min(tlims[r][0], lo), max(tlims[r][1], hi)]
                 if t == IO:   # IterOrbit is the dashed line at 1, no marker
                     continue
                 kw = dict(marker=TOOL_MARKER[t], markersize=MS, markerfacecolor="none", markeredgecolor=COLOR[t],
                           markeredgewidth=EDGE, linestyle="none", zorder=3)
-                acand.plot(c, y, **kw)
+                if t != INE:
+                    acand.plot(c, y, **kw)
                 atime.errorbar(tr, y, xerr=[[tr - lo], [hi - tr]], fmt="none", ecolor=COLOR[t],
                                elinewidth=CI_WIDTH, alpha=CI_ALPHA, zorder=2)
                 atime.plot(tr, y, **kw)
@@ -2002,14 +2063,38 @@ def fig_sota_filter_column():
         atime.tick_params(labelleft=False)
         acand.text(-0.02, 1.0, ["Labelled", "Unlabelled"][r], transform=acand.transAxes, ha="right", va="bottom",
                    fontsize=fs())
-    axes[0][1].sharex(axes[1][1])
-    axes[0][1].tick_params(labelbottom=False)
-    for ax, (lo, hi), pad in ((axes[0][0], clims[0], 1.15), (axes[1][0], clims[1], 1.6), (axes[1][1], tlims, 1.6)):
+    # INE's candidate ratios (labelled up to ~100x, the others' 1-4x): the candidate axis is fitted to the other
+    # systems unless INE's largest ratio is within 1.5x of their largest; then an INE ratio past the axis is drawn
+    # clipped at its right edge with its value beside it, the others as usual.
+    clip_at = [None, None]
+    for r in range(2):
+        cs = [c for c, _ in ine_pts[r]]
+        if cs and max(cs) > 1.5 * clims[r][1]:
+            clims[r][1] *= 1.6   # room at the right for the clipped markers
+            clip_at[r] = clims[r][1]
+        elif cs:
+            clims[r] = [min(clims[r][0], min(cs)), max(clims[r][1], max(cs))]
+    for r in range(2):
+        kw = dict(marker=TOOL_MARKER[INE], markersize=MS, markerfacecolor="none", markeredgecolor=COLOR[INE],
+                  markeredgewidth=EDGE, linestyle="none", zorder=3)
+        for c, y in ine_pts[r]:
+            if clip_at[r] is not None and c > clip_at[r]:
+                axes[r][0].plot(clip_at[r], y, clip_on=False, **kw)
+                axes[r][0].annotate(f"{c:.0f}" + r"$\rightarrow$", (clip_at[r], y), xytext=(-8, 0),
+                                    textcoords="offset points", ha="right", va="center", color=COLOR[INE],
+                                    fontsize=fs(), zorder=5)
+                print(f"  {['Labelled', 'Unlabelled'][r]} row {y}: INE clipped at {clip_at[r]:.3g} (ratio {c:.3g})")
+            else:
+                axes[r][0].plot(c, y, **kw)
+    for ax, (lo, hi), pad in ((axes[0][0], clims[0], 1.15), (axes[1][0], clims[1], 1.6),
+                         (axes[0][1], tlims[0], 2.2), (axes[1][1], tlims[1], 2.2)):
         lo, hi = lo / pad, hi * pad
         ax.set_xlim(lo, hi)
-        ticks = [v for v in (0.01, 0.1, 1, 10, 100, 1000, 10000) if lo <= v <= hi]
+        ticks = [v for v in (0.1, 1, 10, 100, 1000, 10000) if lo <= v <= hi]
         if len(ticks) < 3:   # a narrow range: label 1, 2, 3, ... instead of decades
             ticks = [v for v in (0.5, 1, 2, 3, 4, 5, 6, 8) if lo <= v <= hi]
+        if len(ticks) > 5 and all(np.log10(v) == round(np.log10(v)) for v in ticks):   # six decades (INE's time ratios reach ~6,500x) do not fit their labels: above 1, every other
+            ticks = [v for v in ticks if v <= 1 or round(np.log10(v)) % 2 == 0]
         ax.set_xticks(ticks)
         ax.xaxis.set_minor_formatter(mticker.NullFormatter())
         ax.xaxis.set_major_formatter(mticker.FuncFormatter(ratio_fmt))
