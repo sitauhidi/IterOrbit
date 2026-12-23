@@ -1125,8 +1125,10 @@ def fig_refutation():
     unsat_keys = set(zip(unsat.dataset, unsat.pattern_name))
     ref = d[d.outcome == "refuted"]
     assert all(k in unsat_keys for k in zip(ref.dataset, ref.pattern_name)), "a refuted pair is satisfiable"
-    osi = orbitsi_filter("mccreesh")
-    print(f"OrbitSI filter finished {len(osi)}/480 pairs")
+    # OrbitSI's filter as in sota_filter_data(): IterOrbit's g=4 single pass with arc consistency
+    osi = csv("unlabelled_filter_singlepass.csv")
+    osi = osi[(osi.graphlet_size == 4) & (osi.use_full_graph == 0)].assign(refuted=lambda x: x.outcome == "refuted")
+    print(f"OrbitSI (g=4 single pass + AC) finished {len(osi)}/480 pairs, refutes {int(osi.refuted.sum())}")
     s = csv("unlabelled_sota_filter_candidates.csv")
     other_ref = pd.concat([osi[osi.refuted].assign(tool="OrbitSI")[["tool", "dataset", "pattern_name"]],
                            s[s.refuted == True][["tool", "dataset", "pattern_name"]]], ignore_index=True)   # noqa: E712
@@ -1889,13 +1891,12 @@ def sota_filter_data():
                              "cost_ms": g.cost_ms, "cand": g.cand})
 
     def orbitsi(bench):
-        o = orbitsi_filter(bench)
+        # OrbitSI's filter as IterOrbit's g=4 single pass with arc consistency: candidates and time from the same run
         f = csv("labelled_filter_singlepass.csv" if bench == "imsm" else "unlabelled_filter_singlepass.csv")
         f = f[(f.graphlet_size == 4) & (f.use_full_graph == 0)]
         cand = f.avg_cand_after_orbit.where(f.outcome != "refuted", 0.0) if "outcome" in f else f.avg_cand_after_orbit
-        cand = dict(zip(zip(f.dataset, f.pattern_name), cand))
-        return pd.DataFrame({"dataset": o.dataset, "pattern_name": o.pattern_name, "method": "OrbitSI",
-                             "cost_ms": o.cost_ms, "cand": [cand.get(k, np.nan) for k in zip(o.dataset, o.pattern_name)]})
+        return pd.DataFrame({"dataset": f.dataset, "pattern_name": f.pattern_name, "method": "OrbitSI",
+                             "cost_ms": f.total_filter_ms, "cand": cand})
 
     def labelled():
         r = csv("labelled_filter_fixpoint_rounds.csv")
@@ -1938,7 +1939,8 @@ def sota_filter_data():
         d, datasets = loader()
         d = restrict(d[d.dataset.isin(datasets)])
         if INCLUDE_INDEX:
-            d = with_index(d.assign(tool=d.method), bench).drop(columns="tool")
+            # OrbitSI's row is IterOrbit's single pass (see orbitsi()): no index, as for IterOrbit
+            d = with_index(d.assign(tool=d.method.replace("OrbitSI", "IterOrbit")), bench).drop(columns="tool")
             d["cost_ms"] = d.cost_ms + d["index"]
         out[bench] = (d, datasets)
     return ORDER, out
