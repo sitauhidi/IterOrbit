@@ -985,13 +985,13 @@ def fig_filter_tradeoff():
     shared_ylabel(fig, axes, r"Mean reduction (\%)")
     shared_xlabel(fig, axes, "Total filtering time (ms, log scale)")
     mode_h = [plt.Line2D([0], [0], marker="o", linestyle="none", markersize=9, markerfacecolor="white",
-                         markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL[m]) for m in MODES2]
+                         markeredgecolor=COLOR[m], markeredgewidth=EDGE, label=MODE_LABEL_PLAIN[m]) for m in MODES2]
     size_h = [plt.Line2D([0], [0], marker=SIZE_MARKER[s], linestyle="none", color="black", markersize=9,
                          markerfacecolor="white", markeredgecolor="black", markeredgewidth=EDGE,
                          label=rf"$g={s}$") for s in SIZES]
     # the two modes on one row, the graphlet sizes on the next, compact enough to stay within the figure in bold
     fig.legend(handles=mode_h, bbox_to_anchor=(0.5, 0.978), loc="center", ncol=2, frameon=False,
-               columnspacing=0.4, handletextpad=0.1, handlelength=0.8, borderaxespad=0)
+               columnspacing=1.2, handletextpad=0.1, handlelength=0.8, borderaxespad=0)
     fig.legend(handles=size_h, bbox_to_anchor=(0.5, 0.936), loc="center", ncol=3, frameon=False,
                columnspacing=1.2, handletextpad=0.1, handlelength=0.8, borderaxespad=0)
     save(fig, "filter_tradeoff")
