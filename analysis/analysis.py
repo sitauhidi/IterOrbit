@@ -659,6 +659,24 @@ def ine_filter(bench):
                          "cost_ms": g.filter_ms, "cand": g.avg_candidates, "refuted": g.refuted.astype(bool)})
 
 
+def ine_phases(bench):
+    """INE's completed enumeration runs in the frame of enum_e2e.csv, or None without INCLUDE_INE or until every
+    instance of the benchmark has a final status. Its filter is the iterative elimination, its enumeration the VF2
+    search on the reduced graph (0 when it rejects the instance); it has no ordering phase and builds no index."""
+    if not INCLUDE_INE:
+        return None
+    g = csv("ine_runs.csv")
+    g = g[(g.bench == bench) & (g.sweep == "enum")]
+    final = g[g.status.isin(["COMPLETED", "TIMEOUT", "ERROR"])]
+    if final[["dataset", "pattern_name"]].drop_duplicates().shape[0] < len(instance_keys(bench)):
+        return None
+    g = g[g.status == "COMPLETED"]
+    return pd.DataFrame({"bench": bench, "tool": INE, "dataset": g.dataset, "pattern_name": g.pattern_name,
+                         "status": "COMPLETED", "limit": ENUM_LIMIT, "read": g.read_ms, "filter": g.filter_ms,
+                         "order": 0.0, "symmetry": 0.0, "enumerate": g.search_ms.fillna(0), "count": g["count"].astype(float),
+                         "limit_reached": g["count"] >= ENUM_LIMIT, "label_index": False, "index_ms": 0.0})
+
+
 def enum_extra(bench, datasets, graphql=True):
     """The enumeration runs not in enum_e2e.csv, completed only, on the given datasets: GraphQL's (with graphql) and,
     with INCLUDE_PILOS, Pilos's; each once its sweep on the benchmark is complete."""
@@ -1310,7 +1328,7 @@ CACTUS_COLOR = {"IterOrbit": CACTUS_D[1], "RM": CACTUS_D[0], "VEQ": CACTUS_D[2],
                 "OrbitSI": CACTUS_D[5], "Glasgow": CACTUS_D[7], "GuP": CACTUS_D[6],
                 "GraphQL": "#1f78b4",   # all eight Dark2 colours are taken: ColorBrewer's dark blue (Dark2 has no blue)
                 "Pilos": "#000000",     # black: only in the enumeration cactus, where Glasgow's grey never appears
-                "INE": "#00838f"}       # deep cyan: only in the filtering comparison
+                "INE": "#00838f"}       # deep cyan
 CACTUS_MARKER = {**TOOL_MARKER, "Glasgow": "X", "GuP": "h", "Pilos": "*"}
 
 
@@ -1327,7 +1345,8 @@ CACTUS_DEFAULT_WIDTH = 1.5
 # IterOrbit solid; every other system thinner, with its own dash pattern
 CACTUS_LINE_STYLE = {"IterOrbit": "solid", "RM": (0, (6, 2)), "DP-iso": (0, (2, 1.5)), "VEQ": (0, (6, 2, 1.5, 2)),
                      "CaLiG": (0, (3, 1.5)), "OrbitSI": (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), "Glasgow": (0, (1, 1)),
-                     "GuP": (0, (9, 2)), "GraphQL": (0, (4, 1.5, 1, 1.5)), "Pilos": (0, (8, 1.5, 1, 1.5, 1, 1.5))}
+                     "GuP": (0, (9, 2)), "GraphQL": (0, (4, 1.5, 1, 1.5)), "Pilos": (0, (8, 1.5, 1, 1.5, 1, 1.5)),
+                     "INE": (0, (1.5, 1.5, 6, 1.5))}
 CACTUS_N_MARKERS = 8
 
 
@@ -1349,7 +1368,10 @@ def _cactus_axis(ax):
 
 
 def _cactus_finish(fig, axes, order, name):
-    fig.subplots_adjust(top=0.83, bottom=0.095, left=0.13, right=0.975, hspace=0.42)
+    # the legend in rows of at most four (five did not fit at 9 pt), the second row as before; the panels start
+    # one row-height lower per extra row
+    rows = [order[:4]] + [order[i:i + 4] for i in range(4, len(order), 4)] if len(order) > 9 else [order[:4], order[4:]]
+    fig.subplots_adjust(top=0.83 - 0.05 * (len(rows) - 2), bottom=0.095, left=0.13, right=0.975, hspace=0.42)
     for ax in axes:
         style_axis(ax)
     axes[1].set_xlabel("Instances completed", fontsize=fs())
@@ -1364,7 +1386,8 @@ def _cactus_finish(fig, axes, order, name):
     top, bottom = axes[0].get_position(), axes[1].get_position()
     fig.text(left - 0.012, (top.y1 + bottom.y0) / 2, "Time (ms)", rotation=90, ha="right", va="center",
              fontsize=fs())
-    for row, y in ((handles[:4], 0.976), (handles[4:], 0.926)):
+    by_name = dict(zip(order, handles))
+    for row, y in (([by_name[t] for t in r], 0.976 - 0.05 * i) for i, r in enumerate(rows)):
         leg = fig.legend(handles=row, bbox_to_anchor=((top.x0 + top.x1) / 2, y), loc="center",
                          ncol=len(row), frameon=False, borderpad=0, borderaxespad=0,
                          columnspacing=0.8, handletextpad=0.3, handlelength=2.6)
@@ -1481,6 +1504,8 @@ def fig_e2e_phases(enum=False):
     gql = {b: graphql_phases(b, sweep) for b in ("imsm", "mccreesh")}
     # Pilos (enumeration only): its preprocessing timer (filter, table build and order) is drawn as Filter
     pil = {b: pilos_phases(b) if enum and INCLUDE_PILOS else None for b in ("imsm", "mccreesh")}
+    # INE (enumeration only): its elimination drawn as Filter, its VF2 search as Enumerate
+    ine = {b: ine_phases(b) if enum else None for b in ("imsm", "mccreesh")}
 
     def load(bench):
         if enum:
@@ -1488,7 +1513,7 @@ def fig_e2e_phases(enum=False):
         else:
             loader = (lambda: imsm_phases(PLOT_IMSM)) if bench == "imsm" else mcc_phases
             d = pd.concat([loader(), orbitsi_phases(bench)], ignore_index=True)
-        for extra in (gql[bench], pil[bench]):
+        for extra in (gql[bench], pil[bench], ine[bench]):
             if extra is not None:
                 d = pd.concat([d, extra], ignore_index=True)
         return with_index(d, bench, charge=E2E_INDEX_CHARGE)
@@ -1522,6 +1547,8 @@ def fig_e2e_phases(enum=False):
             order = insert(order, GRAPHQL, bench)
         if pil[bench] is not None:
             order = insert(order, PILOS, bench)
+        if ine[bench] is not None:
+            order = insert(order, INE, bench)
         return order
 
     def summarise(d, keys, ds, tools):
@@ -2503,6 +2530,9 @@ def fig_enum_cactus():
     pl = [pilos_phases(b) for b in ("imsm", "mccreesh")] if INCLUDE_PILOS else [None]
     if all(p is not None for p in pl):
         e = pd.concat([e] + pl, ignore_index=True)
+    ie = [ine_phases(b) for b in ("imsm", "mccreesh")]
+    if all(p is not None for p in ie):
+        e = pd.concat([e] + ie, ignore_index=True)
 
     def legend_order():
         order = plot_tool_order()
@@ -2514,7 +2544,7 @@ def fig_enum_cactus():
         i = min(next((k for k, c in enumerate(order) if g[c] < g[GUP]), len(order)), len(order) - 2)
         print(f"legend: GuP placed by {len(t)} instances all seven completed: " + ", ".join(f"{c} {g[c]:.3g}" for c in t.columns))
         order = order[:i] + [GUP] + order[i:]
-        for extra in (GRAPHQL, PILOS):
+        for extra in (GRAPHQL, PILOS, INE):
             if extra in set(x.tool):
                 order = place_by_gmean(order, extra, x.pivot_table(index=["bench", "dataset", "pattern_name"], columns="tool",
                                                                     values="t", aggfunc="first"))

@@ -271,6 +271,7 @@ def pilos_runs():
 
 INE_LOGS = [  # (sweep, log glob): INE (Dahm et al., ICPR 2012), our implementation (INE/), one log per instance
     ("filter", "results/ine_filter_20261223/logs/*/*/*.out"),   # --filter-only, 1800 s
+    ("enum", "results/ine_enum_20261223/logs/*/*/*.out"),       # --max-embeddings 100000, 1800 s
 ]
 
 
@@ -278,8 +279,9 @@ def ine_runs():
     """INE's runs: logs/<bench>/<dataset>/<instance>.out. filter_ms is its whole iterative elimination (every
     pass's features of both graphs and compatibility matrix); avg/min/max_candidates are per pattern vertex. A run
     is refuted when INE rejects the instance (fewer data vertices left than pattern vertices: "Isomorphism not
-    possible", no candidate lines) or a pattern vertex has no candidate left; avg_candidates is then 0. A run still
-    in progress has no STATUS line and is recorded as MISSING."""
+    possible", no candidate lines) or a pattern vertex has no candidate left; avg_candidates is then 0. Enumeration
+    runs also have search_ms (VF2 on the reduced graph; none when rejected), search_states and count (matches found,
+    stopped at the limit). A run still in progress has no STATUS line and is recorded as MISSING."""
     rows = []
     for sweep, pattern in INE_LOGS:
         for p in sorted(glob.glob(os.path.join(ROOT, pattern))):
@@ -298,7 +300,11 @@ def ine_runs():
                          "remaining": int(m.group(1)) if m else None, "data_vertices": int(m.group(2)) if m else None,
                          "rejected": rejected, "refuted": refuted,
                          "avg_candidates": 0.0 if refuted else avg, "min_candidates": mn,
-                         "max_candidates": num(r"^Max candidates for a vertex: (\d+)", t)})
+                         "max_candidates": num(r"^Max candidates for a vertex: (\d+)", t),
+                         "search_ms": num(r"^Total searching time: ([\d.]+)", t),
+                         "search_states": num(r"^Search states: (\d+)", t),
+                         "count": num(r"^Matches found: (\d+)", t),
+                         "limit_reached": num(r"^Match limit: \d+ \((reached|not reached)\)", t, str)})
     return pd.DataFrame(rows)
 
 
