@@ -1,0 +1,113 @@
+diff -ru src/7498106/include/SearchEngine.h verify_src/include/SearchEngine.h
+--- src/7498106/include/SearchEngine.h	2026-10-20 02:36:08.000000000 +0100
++++ verify_src/include/SearchEngine.h	2026-12-23 20:41:14.000000000 +0000
+@@ -69,6 +69,9 @@
+     long long getIndexEntriesAfter() const { return index_entries_after; }
+     /// Whether the count exceeded 64 bits and was saturated.
+     bool countOverflowed() const { return count_overflow; }
++    /// VERIFICATION ONLY: the count before the symmetry multiplier, and the exact product.
++    long long getReducedCount() const { return reduced_count; }
++    unsigned __int128 getExactCount() const { return exact_count; }
+ 
+ private:
+     /// The index along one backward edge of the pattern vertex at some depth: for the i-th
+@@ -143,6 +146,8 @@
+     /// The factor the final count is multiplied by (SymmetryBreaking::multiplier).
+     uint64_t symmetry_multiplier = 1;
+     bool count_overflow = false;
++    long long reduced_count = 0;
++    unsigned __int128 exact_count = 0;
+     long long index_entries_before = 0;
+     long long index_entries_after = 0;
+ 
+diff -ru src/7498106/include/Symmetry.h verify_src/include/Symmetry.h
+--- src/7498106/include/Symmetry.h	2026-12-23 20:30:41.000000000 +0000
++++ verify_src/include/Symmetry.h	2026-12-23 20:35:44.000000000 +0000
+@@ -28,6 +28,11 @@
+     bool truncated = false;
+     /// Work units spent, against the budget.
+     long long work = 0;
++    /// VERIFICATION ONLY: per imposed level, the level vertex (internal index) and its orbit size
++    /// (including itself); and why truncation happened ("budget", "cap", or empty).
++    std::vector<int> level_vertices;
++    std::vector<uint64_t> orbit_sizes;
++    const char* truncation_reason = "";
+ };
+ 
+ /// Computes the constraints for `pattern` under the matching order `order` (node IDs).
+diff -ru src/7498106/src/main.cpp verify_src/src/main.cpp
+--- src/7498106/src/main.cpp	2026-10-20 02:36:08.000000000 +0100
++++ verify_src/src/main.cpp	2026-12-23 20:41:14.000000000 +0000
+@@ -341,6 +341,21 @@
+     std::chrono::duration<double, std::milli> total_elapsed = end - start;
+ 
+     std::cout << "\nMatches found: " << search_engine.getMatchCount() << std::endl;
++    {   // VERIFICATION ONLY
++        auto u128 = [](unsigned __int128 x) { std::string d; do { d.insert(d.begin(), char('0' + int(x % 10))); x /= 10; } while (x); return d; };
++        std::cout << "VERIFY reduced_count: " << search_engine.getReducedCount() << std::endl;
++        std::cout << "VERIFY symmetry_multiplier: " << (use_symmetry ? symmetry.multiplier : 1) << std::endl;
++        std::cout << "VERIFY exact_count: " << u128(search_engine.getExactCount()) << std::endl;
++        std::cout << "VERIFY saturated: " << (search_engine.countOverflowed() ? "yes" : "no") << std::endl;
++        if (use_symmetry) {
++            std::cout << "VERIFY symmetry_truncated: " << (symmetry.truncated ? "yes" : "no")
++                      << " reason=" << (symmetry.truncation_reason[0] ? symmetry.truncation_reason : "none") << std::endl;
++            std::cout << "VERIFY orbit_sizes:";
++            for (size_t i = 0; i < symmetry.orbit_sizes.size(); ++i)
++                std::cout << ' ' << pattern_graph.original_node_ids[symmetry.level_vertices[i]] << ':' << symmetry.orbit_sizes[i];
++            std::cout << std::endl;
++        }
++    }
+     if (max_embeddings > 0) {
+         std::cout << "Match limit: " << max_embeddings << (search_engine.limitReached() ? " (reached)" : " (not reached)")
+                   << std::endl;
+diff -ru src/7498106/src/SearchEngine.cpp verify_src/src/SearchEngine.cpp
+--- src/7498106/src/SearchEngine.cpp	2026-10-20 02:36:08.000000000 +0100
++++ verify_src/src/SearchEngine.cpp	2026-12-23 20:41:14.000000000 +0000
+@@ -405,6 +405,8 @@
+     } else {
+         backtrack(0);
+     }
++    reduced_count = match_count;   // VERIFICATION ONLY
++    exact_count = static_cast<unsigned __int128>(match_count) * symmetry_multiplier;   // VERIFICATION ONLY
+     if (symmetry_multiplier > 1) {
+         const __int128 total = static_cast<__int128>(match_count) * symmetry_multiplier;
+         count_overflow = total > static_cast<__int128>(INT64_MAX);
+diff -ru src/7498106/src/Symmetry.cpp verify_src/src/Symmetry.cpp
+--- src/7498106/src/Symmetry.cpp	2026-10-20 02:36:08.000000000 +0100
++++ verify_src/src/Symmetry.cpp	2026-12-23 20:41:14.000000000 +0000
+@@ -175,7 +175,7 @@
+         std::vector<int> copy = c;
+         return refiner.refine(c, copy);
+     };
+-    if (!refineOne(colour)) { result.truncated = refiner.out_of_budget; result.work = refiner.work; return result; }
++    if (!refineOne(colour)) { result.truncated = refiner.out_of_budget; if (result.truncated) result.truncation_reason = "budget"; result.work = refiner.work; return result; }
+ 
+     std::vector<int> parent(n);
+     std::vector<int> sigma;
+@@ -206,6 +206,7 @@
+                 }
+             } else if (refiner.out_of_budget) {
+                 result.truncated = true;
++                result.truncation_reason = "budget";
+                 result.work = refiner.work;
+                 return result;   // this level's orbit is unknown: keep only the levels before it
+             }
+@@ -217,14 +218,16 @@
+         }
+         if (!orbit.empty()) {
+             const uint64_t size = orbit.size() + 1;
+-            if (result.multiplier > (uint64_t{1} << 62) / size) { result.truncated = true; break; }
++            if (result.multiplier > (uint64_t{1} << 62) / size) { result.truncated = true; result.truncation_reason = "cap"; break; }
+             result.multiplier *= size;
+             ++result.levels;
++            result.level_vertices.push_back(x);
++            result.orbit_sizes.push_back(size);
+             for (int w : orbit) result.smaller_than[w].push_back(x);
+         }
+ 
+         colour[x] = k;   // fix x for the levels after it
+-        if (!refineOne(colour)) { result.truncated = refiner.out_of_budget; break; }
++        if (!refineOne(colour)) { result.truncated = refiner.out_of_budget; if (result.truncated) result.truncation_reason = "budget"; break; }
+     }
+     result.work = refiner.work;
+     return result;

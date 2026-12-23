@@ -1,0 +1,83 @@
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): original sweep log (.out + .err) saturated with the overflow warning
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): rerun of the original binary reproduces the sweep log (levels, multiplier, truncation, index entries, count)
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): original binary vs verify build: identical matching order and per-depth nodes/local candidates  (16 depths, 109210200 nodes)
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): verify build vs UBSan build: identical search tree
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): same symmetry levels/multiplier/index entries in all three
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): UBSan: no runtime error  (0 reports)
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): reduced count <= last depth's local candidates (countLastLevel subtracts candidates already in use)  (21841276 of 21841276)
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): exact = reduced x multiplier, > INT64_MAX (Python ints)
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): diag build's exact count equals the verify build's
+[PASS] run1 query_dense_16_143 default (count, symmetry + edge-orbit filter): multiplier = product of the imposed levels' orbit sizes  (14 levels, truncation reason none)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): original sweep log (.out + .err) saturated with the overflow warning
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): rerun of the original binary reproduces the sweep log (levels, multiplier, truncation, index entries, count)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): original binary vs verify build: identical matching order and per-depth nodes/local candidates  (480 depths, 3288 nodes)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): verify build vs UBSan build: identical search tree
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): same symmetry levels/multiplier/index entries in all three
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): UBSan: no runtime error  (0 reports)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): reduced count <= last depth's local candidates (countLastLevel subtracts candidates already in use)  (24 of 48)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): exact = reduced x multiplier, > INT64_MAX (Python ints)
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): diag build's exact count equals the verify build's
+[PASS] run2 si6_bvg_b03m_800-si6_b03m_m800.06 default (count, symmetry + edge-orbit filter): multiplier = product of the imposed levels' orbit sizes  (42 levels, truncation reason cap)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): original sweep log (.out + .err) saturated with the overflow warning
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): rerun of the original binary reproduces the sweep log (levels, multiplier, truncation, index entries, count)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): original binary vs verify build: identical matching order and per-depth nodes/local candidates  (480 depths, 1947 nodes)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): verify build vs UBSan build: identical search tree
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): same symmetry levels/multiplier/index entries in all three
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): UBSan: no runtime error  (0 reports)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): reduced count <= last depth's local candidates (countLastLevel subtracts candidates already in use)  (12 of 24)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): exact = reduced x multiplier, > INT64_MAX (Python ints)
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): diag build's exact count equals the verify build's
+[PASS] run3 si6_bvg_b03m_800-si6_b03m_m800.06 induced (count): multiplier = product of the imposed levels' orbit sizes  (42 levels, truncation reason cap)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): original sweep log (.out + .err) saturated with the overflow warning
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): rerun of the original binary reproduces the sweep log (levels, multiplier, truncation, index entries, count)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): original binary vs verify build: identical matching order and per-depth nodes/local candidates  (16 depths, 109210200 nodes)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): verify build vs UBSan build: identical search tree
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): same symmetry levels/multiplier/index entries in all three
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): UBSan: no runtime error  (0 reports)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): reduced count <= last depth's local candidates (countLastLevel subtracts candidates already in use)  (21841276 of 21841276)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): exact = reduced x multiplier, > INT64_MAX (Python ints)
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): diag build's exact count equals the verify build's
+[PASS] run4 query_dense_16_143 ablation: symmetry only (--no-edge-orbit-filter): multiplier = product of the imposed levels' orbit sizes  (14 levels, truncation reason none)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): original sweep log (.out + .err) saturated with the overflow warning
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): rerun of the original binary reproduces the sweep log (levels, multiplier, truncation, index entries, count)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): original binary vs verify build: identical matching order and per-depth nodes/local candidates  (480 depths, 3288 nodes)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): verify build vs UBSan build: identical search tree
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): same symmetry levels/multiplier/index entries in all three
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): UBSan: no runtime error  (0 reports)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): reduced count <= last depth's local candidates (countLastLevel subtracts candidates already in use)  (24 of 48)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): exact = reduced x multiplier, > INT64_MAX (Python ints)
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): diag build's exact count equals the verify build's
+[PASS] run5 si6_bvg_b03m_800-si6_b03m_m800.06 ablation: symmetry only (--no-edge-orbit-filter): multiplier = product of the imposed levels' orbit sizes  (42 levels, truncation reason cap)
+[PASS] Human: orbit and core-orbit orders give the same exact count  (28561276789613568000)
+[PASS] SI6 non-induced: orbit and core-orbit orders agree  (89474851218338611200)
+[PASS] SI6 induced: orbit and core-orbit orders agree  (44737425609169305600)
+[PASS] Human: independent clique counter: #K15 among label-9 neighbours of label-1 vertices = IterOrbit's reduced count  (cliques 21841276, 15! x cliques = 28561276789613568000)
+[PASS] Human default vs symmetry-only: same exact count
+[PASS] SI6 default vs symmetry-only: same exact count
+[PASS] Human run1 exact = order variants' and clique counter's
+[PASS] SI6 run2 exact = order variants'
+[PASS] SI6 run3 (induced) exact = order variants', <= non-induced
+[PASS] si2 default (count): original count (not saturated) equals the verify build's exact count  (8416211754811392000 vs 8416211754811392000)
+[PASS] si2 induced (count): original count (not saturated) equals the verify build's exact count  (4208105877405696000 vs 4208105877405696000)
+[PASS] VEQ DBLP query_dense_16_45: sweep count = reference mod 2^32  (495273984 = 4342707210240 mod 2^32)
+[PASS] VEQ DBLP query_dense_16_45: rerun of the original binary reproduces the sweep's count and call count
+[PASS] VEQ DBLP query_dense_16_45: 64-bit build: count = reference, low 32 bits = original count
+[PASS] VEQ DBLP query_dense_16_45: no subtree count wrapped to exactly 0 (the one branch that reads TM)  (zero_wraps 0, TM entries >= 2^32: 53, max TM 351151718400)
+[PASS] VEQ DBLP query_dense_16_45: 64-bit build makes the same number of recursive calls as the sweep  (100513788)
+[PASS] VEQ DBLP query_dense_16_105: sweep count = reference mod 2^32  (3010558824 = 166219316072 mod 2^32)
+[PASS] VEQ DBLP query_dense_16_105: rerun of the original binary reproduces the sweep's count and call count
+[PASS] VEQ DBLP query_dense_16_105: 64-bit build: count = reference, low 32 bits = original count
+[PASS] VEQ DBLP query_dense_16_105: no subtree count wrapped to exactly 0 (the one branch that reads TM)  (zero_wraps 0, TM entries >= 2^32: 25, max TM 33682344480)
+[PASS] VEQ DBLP query_dense_16_105: 64-bit build makes the same number of recursive calls as the sweep  (473977292)
+[PASS] VEQ Human query_sparse_20_191: sweep count = reference mod 2^32  (3282089984 = 845095680000 mod 2^32)
+[PASS] VEQ Human query_sparse_20_191: rerun of the original binary reproduces the sweep's count and call count
+[PASS] VEQ Human query_sparse_20_191: 64-bit build: count = reference, low 32 bits = original count
+[PASS] VEQ Human query_sparse_20_191: no subtree count wrapped to exactly 0 (the one branch that reads TM)  (zero_wraps 0, TM entries >= 2^32: 54, max TM 140849280000)
+[PASS] VEQ Human query_sparse_20_191: 64-bit build makes the same number of recursive calls as the sweep  (416184)
+[PASS] VEQ Human query_dense_20_191: sweep count = reference mod 2^32  (2210300416 = 126764352000 mod 2^32)
+[PASS] VEQ Human query_dense_20_191: rerun of the original binary reproduces the sweep's count and call count
+[PASS] VEQ Human query_dense_20_191: 64-bit build: count = reference, low 32 bits = original count
+[PASS] VEQ Human query_dense_20_191: no subtree count wrapped to exactly 0 (the one branch that reads TM)  (zero_wraps 0, TM entries >= 2^32: 18, max TM 21127392000)
+[PASS] VEQ Human query_dense_20_191: 64-bit build makes the same number of recursive calls as the sweep  (88398)
+
+81/81 checks passed

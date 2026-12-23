@@ -1,0 +1,62 @@
+--- EvaluateQuery.cpp.orig	2026-12-23 20:42:47.000000000 +0000
++++ EvaluateQuery.cpp	2026-12-23 20:42:47.000000000 +0000
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdint>
+ 
+ 
+ 
+@@ -1892,7 +1894,8 @@
+     ui max_depth = query_graph->getVerticesCount();
+     ui *embedding = new ui[query_vertices_num]; 
+     ui* order = new ui[max_depth];      
+-    ui embedding_cnt = 0;               
++    uint64_t embedding_cnt = 0;   // VERIFICATION: was ui (32-bit)
++    uint64_t veq_zero_wraps = 0, veq_max_tm = 0, veq_tm_over32 = 0;               
+     ui *extendable = new ui[query_vertices_num]; 
+     for (ui i = 0; i < query_vertices_num; ++i) {
+         extendable[i] = tree[i].bn_count_;
+@@ -1911,11 +1914,11 @@
+     bool *violated_symmetry_u = new bool[max_depth];
+ 
+ #ifdef ENABLE_EQUIVALENT_SET
+-    ui** TM = new ui*[query_vertices_num];   
++    uint64_t** TM = new uint64_t*[query_vertices_num];   // VERIFICATION: was ui   
+     for (ui i = 0; i < query_vertices_num; i++) {
+-        TM[i] = new ui[candidates_count[i] + 1]; 
++        TM[i] = new uint64_t[candidates_count[i] + 1]; 
+     }
+-    memset(TM[0], 0, sizeof(ui)*(candidates_count[0] + 1));
++    memset(TM[0], 0, sizeof(uint64_t)*(candidates_count[0] + 1));
+      
+     std::vector<std::vector<ui>> vec_index(query_vertices_num);
+     for (ui i = 0; i < query_vertices_num; i++) {
+@@ -2215,7 +2218,7 @@
+                     idx_count[depth] = valid_cans_count[order[depth]];
+                 }
+ #ifdef ENABLE_EQUIVALENT_SET 
+-                memset(TM[order[depth]], 0, sizeof(ui)*(candidates_count[order[depth]] + 1));
++                memset(TM[order[depth]], 0, sizeof(uint64_t)*(candidates_count[order[depth]] + 1));
+                 std::fill(pi_m_index[order[depth]].begin(), pi_m_index[order[depth]].end(), (ui)-1);
+                 pi_m_count[depth] = pi_m_count[depth - 1];
+ #endif
+@@ -2259,7 +2262,10 @@
+         }
+         TM[u][candidates_count[u]] += TM[u][cur_idx];
+         auto& uv_idx = pi_m_index[u][cur_idx];
+-        if (TM[u][cur_idx] != 0) {
++        if (TM[u][cur_idx] > veq_max_tm) veq_max_tm = TM[u][cur_idx];
++        if (TM[u][cur_idx] > 0xFFFFFFFFull) ++veq_tm_over32;
++        if (TM[u][cur_idx] != 0 && static_cast<ui>(TM[u][cur_idx]) == 0) ++veq_zero_wraps;   // 32-bit branch would differ
++        if (static_cast<ui>(TM[u][cur_idx]) != 0) {   // VERIFICATION: the original 32-bit test
+             
+             for (ui i = 0; i < pi_m[uv_idx].size(); i++) {
+                 
+@@ -2338,6 +2344,7 @@
+ #ifdef ENABLE_EQUIVALENT_SET
+     delete[] TM;
+ #endif
++    std::fprintf(stderr, "VERIFY veq_count64=%llu low32=%u zero_wraps=%llu tm_over32=%llu max_tm=%llu\n", (unsigned long long)embedding_cnt, (unsigned)(ui)embedding_cnt, (unsigned long long)veq_zero_wraps, (unsigned long long)veq_tm_over32, (unsigned long long)veq_max_tm);
+     return embedding_cnt;
+ }
+ 
