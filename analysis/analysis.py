@@ -1310,7 +1310,7 @@ CACTUS_COLOR = {"IterOrbit": CACTUS_D[1], "RM": CACTUS_D[0], "VEQ": CACTUS_D[2],
                 "OrbitSI": CACTUS_D[5], "Glasgow": CACTUS_D[7], "GuP": CACTUS_D[6],
                 "GraphQL": "#1f78b4",   # all eight Dark2 colours are taken: ColorBrewer's dark blue (Dark2 has no blue)
                 "Pilos": "#000000",     # black: only in the enumeration cactus, where Glasgow's grey never appears
-                "INE": "#17becf"}       # cyan: only in the filtering comparison
+                "INE": "#00838f"}       # deep cyan: only in the filtering comparison
 CACTUS_MARKER = {**TOOL_MARKER, "Glasgow": "X", "GuP": "h", "Pilos": "*"}
 
 
@@ -2065,13 +2065,13 @@ def fig_sota_filter_column():
                    fontsize=fs())
     # INE's candidate ratios (labelled up to ~100x, the others' 1-4x): the candidate axis is fitted to the other
     # systems unless INE's largest ratio is within 1.5x of their largest; then an INE ratio past the axis is drawn
-    # clipped at its right edge with its value beside it, the others as usual.
+    # clipped near its right edge, filled (every other marker is hollow), with its value after it; the others as usual.
     clip_at = [None, None]
     for r in range(2):
         cs = [c for c, _ in ine_pts[r]]
         if cs and max(cs) > 1.5 * clims[r][1]:
-            clims[r][1] *= 1.6   # room at the right for the clipped markers
-            clip_at[r] = clims[r][1]
+            clip_at[r] = clims[r][1] * 1.5
+            clims[r][1] = clip_at[r] * 1.6   # room at the right for the clipped markers' values
         elif cs:
             clims[r] = [min(clims[r][0], min(cs)), max(clims[r][1], max(cs))]
     for r in range(2):
@@ -2079,15 +2079,14 @@ def fig_sota_filter_column():
                   markeredgewidth=EDGE, linestyle="none", zorder=3)
         for c, y in ine_pts[r]:
             if clip_at[r] is not None and c > clip_at[r]:
-                axes[r][0].plot(clip_at[r], y, clip_on=False, **kw)
-                axes[r][0].annotate(f"{c:.0f}" + r"$\rightarrow$", (clip_at[r], y), xytext=(-8, 0),
-                                    textcoords="offset points", ha="right", va="center", color=COLOR[INE],
-                                    fontsize=fs(), zorder=5)
+                axes[r][0].plot(clip_at[r], y, clip_on=False, **{**kw, "markerfacecolor": COLOR[INE]})
+                axes[r][0].annotate(f"{c:.0f}", (clip_at[r], y), xytext=(12, 0), textcoords="offset points",
+                                    ha="left", va="center", color=COLOR[INE], fontsize=fs(), zorder=5)
                 print(f"  {['Labelled', 'Unlabelled'][r]} row {y}: INE clipped at {clip_at[r]:.3g} (ratio {c:.3g})")
             else:
                 axes[r][0].plot(c, y, **kw)
-    for ax, (lo, hi), pad in ((axes[0][0], clims[0], 1.15), (axes[1][0], clims[1], 1.6),
-                         (axes[0][1], tlims[0], 2.2), (axes[1][1], tlims[1], 2.2)):
+    for ax, (lo, hi), pad, clip in ((axes[0][0], clims[0], 1.15, clip_at[0]), (axes[1][0], clims[1], 1.6, clip_at[1]),
+                                    (axes[0][1], tlims[0], 2.2, None), (axes[1][1], tlims[1], 2.2, None)):
         lo, hi = lo / pad, hi * pad
         ax.set_xlim(lo, hi)
         ticks = [v for v in (0.1, 1, 10, 100, 1000, 10000) if lo <= v <= hi]
@@ -2095,6 +2094,8 @@ def fig_sota_filter_column():
             ticks = [v for v in (0.5, 1, 2, 3, 4, 5, 6, 8) if lo <= v <= hi]
         if len(ticks) > 5 and all(np.log10(v) == round(np.log10(v)) for v in ticks):   # six decades (INE's time ratios reach ~6,500x) do not fit their labels: above 1, every other
             ticks = [v for v in ticks if v <= 1 or round(np.log10(v)) % 2 == 0]
+        if clip is not None:   # no ticks beside the clipped markers, which are not at their values
+            ticks = [v for v in ticks if v < clip / 1.2]
         ax.set_xticks(ticks)
         ax.xaxis.set_minor_formatter(mticker.NullFormatter())
         ax.xaxis.set_major_formatter(mticker.FuncFormatter(ratio_fmt))
